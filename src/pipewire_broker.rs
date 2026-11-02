@@ -71,12 +71,18 @@ impl PipeWireBroker {
                     .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
                     .unwrap_or(0) as u32;
 
-                let app_identity = if pid > 0 {
-                    AppIdentity::from_pid(pid)
-                } else {
-                    let raw_name = props["application.name"].as_str().unwrap_or("unknown");
-                    AppIdentity::from_query(raw_name)
-                };
+                // Invariant: skip phantom internal nodes with no process ID (e.g. portal probes, pw-dump)
+                if pid == 0 {
+                    continue;
+                }
+
+                let app_identity = AppIdentity::from_pid(pid);
+                let binary_lower = app_identity.binary_name.to_lowercase();
+                if crate::direct_device_interceptor::SYSTEM_MANAGERS.contains(&binary_lower.as_str())
+                    || binary_lower.starts_with("xdg-desktop-portal")
+                {
+                    continue;
+                }
 
                 let app_id = app_identity.app_id;
                 let binary = if !app_identity.binary_name.is_empty() {

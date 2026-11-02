@@ -15,6 +15,10 @@ pub const SYSTEM_MANAGERS: &[&str] = &[
     "plasmashell",
     "kwin_wayland",
     "kwin_x11",
+    "xdg-desktop-portal",
+    "xdg-desktop-portal-kde",
+    "xdg-desktop-portal-gnome",
+    "pw-dump",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
