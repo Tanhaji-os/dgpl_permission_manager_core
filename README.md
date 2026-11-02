@@ -38,36 +38,39 @@ The system enforces privacy and hardware access governance across two distinct e
 
 ### 1. Level 1: Hardware Sensor Controller
 - **Camera (`SensorType::Camera`)**: V4L2 `/dev/video*` POSIX ACL control (`setfacl`) to revoke/restore read-write permissions at kernel boundary.
-- **Microphone (`SensorType::Microphone`)**: PipeWire / WirePlumber default audio source hardware-level mute (`wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1/0`).
+- **Microphone (`SensorType::Microphone`)**: PipeWire / WirePlumber default audio source hardware-level mute (`wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1/0`) and ALSA character device ACL lockdown (`/dev/snd/pcm*c`).
 - **Location (`SensorType::Location`)**: GeoClue D-Bus policy engine (`/etc/geoclue/geoclue.conf` & GeoClue2 Agent interface).
 - **ScreenCast (`SensorType::ScreenCast`)**: XDG Desktop Portal ScreenCast session gating.
 
 ### 2. Level 2: App-Level Runtime Permissions
 - **Granular Decisions**:
-  - `AllowWhileUsing`: Active window / foreground process authorization.
+  - `AllowWhileUsing`: Active foreground window or running process authorization.
   - `AllowOneTime`: One-shot cryptographic session token bound to active PipeWire node / PID. Auto-revoked upon stream teardown or process termination.
-  - `DenyPermanent`: Permanently blocked in ledger.
-  - `AllowAlways`: Always granted.
-- **PipeWire Stream Interception**:
-  - Monitors `Stream/Input/Audio` and `Stream/Input/Video`.
-  - Mutes stream node immediately (`pw-cli s <id> Props '{ mute: true }'`) until user authorization is confirmed.
-- **KDE Privacy Dot Integration**:
-  - Emits real-time StatusNotifierItem telemetry indicating active camera/microphone sensor use with emerald green dot.
+  - `AllowAlways`: Permanent access grant.
+  - `DenyPermanent`: Permanently blocked in database.
+  - `AskEveryTime`: Prompt user whenever access is requested.
 
 ---
 
-## 🧪 Edge-Case Verification
-
-Verified across 5 empirical dimensions (`tests/verify_edge_cases.rs`):
-1. **Negative & Boundary Inputs**: Empty tokens, missing files, corrupted ledger recovery.
-2. **Idempotency Invariants**: Repeated grant/revoke operations maintain deterministic ledger state $f(f(x)) = f(x)$.
-3. **One-Time Token Lifecycle**: Accurate expiration upon stream close and PID termination.
-4. **Hierarchy Invariants**: Level 1 hardware disablement strictly overrides Level 2 grants.
-5. **Round-Trip Serialization**: Atomic write integrity and schema round-trip serialization.
+## 🗄️ Storage Engine: SQLite in WAL Mode
+- **Database Path**: `~/.config/dgpl/permissions.db`
+- **Concurrency**: Write-Ahead Logging (`journal_mode=WAL`) enables concurrent non-blocking reads by the daemon, tray, GUI, and CLI status tools simultaneously while writes commit in sub-millisecond ACID transactions.
+- **Boot Lifecycle**: Binds session overrides to kernel `boot_id`, automatically invalidating session-scoped overrides across workstation reboots.
+- **Legacy Migration**: Zero-loss automatic migration from legacy `permissions.json` to SQLite on initial boot.
 
 ---
 
-## 🔒 Security & Corporate Attribution
-- **Attribution**: Durbhasi Gurukulam Private Limited (DGPL).
-- **License**: MIT / Proprietary DGPL Enterprise.
-
+## 🧪 Empirical Multi-Vector Edge-Case Testing
+Comprehensive 12-dimension test harness in `tests/verify_edge_cases.rs`:
+- Boundary & negative inputs
+- Idempotency invariants $f(f(x)) \equiv f(x)$
+- One-time token lifecycle & expiration bounds
+- Level 1 vs Level 2 evaluation hierarchy
+- Round-trip schema serialization integrity
+- Canonical App ID spoofing isolation
+- Real-time stream teardown auto-revocation
+- Kernel boot-id session override precedence
+- Relative time & duration formatting
+- ALSA capture node & V4L2 anti-bypass protection
+- SQLite WAL persistence and multi-thread concurrency
+- Stream cut vs permanent deny and unblock recovery

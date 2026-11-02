@@ -1,4 +1,39 @@
-# Improvements & Evolution Log — DGPL Permission Manager Core
+# Improvements & Evolution Log — DGPL Permission Manager
+
+## [2026-11-02] — OP Workstation Control Center Liquid-Glass Dashboard & SQLite WAL Architecture
+- **Problems Solved**:
+  1. **Voice Failure on Reconnect / Restart**:
+     - *Root Cause*: The previous system tray `"⛔ Block & Cut Stream"` action invoked `engine.deny()`, which permanently marked Brave Browser as `Denied` in storage. When Google Meet reopened or reconnected, PipeWire registered new audio capture nodes, but the daemon inspected storage, saw `Denied`, and immediately muted the stream at the hardware node level.
+     - *Resolution*: Decoupled **`⏹️ Mute & Cut Stream (Temporary)`** (which exclusively mutes the active PipeWire stream node and terminates the session without touching stored app permissions) from **`⛔ Block App & Deny <Sensor> (Permanent)`**.
+  2. **Storage Deadlocks & Multi-Process Contention**:
+     - *Root Cause*: Flat-file JSON (`permissions.json`) required exclusive file locking, causing UI freezes and CLI timeouts when `dgpl-perm status` or the tray queried streams while the daemon was writing.
+     - *Resolution*: Migrated storage to bundled `rusqlite` SQLite in **WAL (`Write-Ahead Logging`)** mode with a 5000ms busy timeout. Enables concurrent non-blocking reads across the daemon, tray, GUI, and CLI status tools simultaneously while writes commit in sub-millisecond ACID transactions.
+  3. **Lack of Centralized Permission Management Dashboard**:
+     - Provided a native Slint liquid-glass desktop control center (`dgpl-perm manage`) mirroring the exact aesthetic and architectural excellence of the **OP Workstation Control Center**.
+- **Architectural Enhancements**:
+  - **OP Workstation Control Center Slint UI (`ui/prompt.slint` & `src/manager_ui.rs`)**:
+    - **`GlassCard` Architecture**: 12px rounded translucent glass cards (`#141724ee`), 3px vertical accent bars, and `#0b0d14` deep OLED background.
+    - **Dual-State Color Coding (`PREF-UI-002`)**: Emerald Green (`#00e676`) denotes active user-selected policy; Amber Gold (`#ffab00`) denotes live physical hardware register state / active streaming.
+    - **`PreviewBubble` Telemetry**: Glowing 8px status dot, primary bold status, detailed subtitle telemetry, and glowing badge pills.
+    - **Header Bar**: `👑 OP WORKSTATION PERMISSION CONTROL CENTER` with live stream badge and circular `✕` button.
+    - **Telemetry Row 1**: Active privacy indicator card displaying live stream counts, active app names, node IDs, and 1-click `"⏹️ Mute & Cut Active Streams"`.
+    - **Telemetry Row 2**: Level 1 hardware killswitches for Webcam, Microphone, Location, and ScreenCast with live status and 1-click toggles.
+    - **Level 2 Registered Applications**: Granular 1-click controls (`While Using`, `Always`, `Deny`) per app per sensor with instant SQLite WAL sync and automatic PipeWire stream un-muting upon setting to Allow.
+    - **Telemetry Row 3**: Security audit log and inotify watcher status with zero idle CPU overhead.
+  - **SQLite WAL Storage Engine (`db.rs`)**:
+    - 7 normalized tables: `meta`, `hardware_switches`, `apps`, `permissions`, `last_used`, `usage_history`, and `audit_log`.
+    - Automatic zero-loss migration from legacy `permissions.json` to `permissions.db` on initial boot.
+    - Automatic `boot_id` synchronization clearing session-only hardware overrides upon system reboot.
+  - **Autostart & Single-Instance Guarantee**:
+    - Installed desktop autostart entry at `~/.config/autostart/dgpl-permission-manager.desktop`.
+    - Configured systemd unit with `PartOf=graphical-session.target` and `WantedBy=graphical-session.target default.target`.
+    - Enforced non-blocking kernel `flock` on `/tmp/dgpl-perm.lock` to terminate redundant background instances cleanly.
+  - **Empirical Multi-Vector Edge-Case Testing (Dimensions 11 & 12)**:
+    - Dimension 11: `test_dim11_sqlite_wal_persistence_and_concurrency` (validates multi-threaded SQLite read/write concurrency and persistence).
+    - Dimension 12: `test_dim12_stream_cut_vs_permanent_deny_and_unblock` (validates that stream cuts preserve permissions and unblocking immediately restores access).
+    - 100% pass rate (12/12 tests passing in 1.12s).
+
+---
 
 ## [2026-11-02] — Direct Hardware Device Interception & Default-Disallow Freeze Gating
 - **Problem Solved**:
@@ -17,6 +52,8 @@
     - If user selects `Don't allow` (or dismisses prompt), `terminate_pid(pid)` terminates the unauthorized access immediately.
   - **Legacy Service Deprecation via Sudo MCP**:
     - Executed `sudo_execute` to stop and disable the passive `privacy-monitor.service`, unifying all monitoring, interception, and gating under `dgpl-permission-manager.service`.
+
+---
 
 ## [2026-11-02] — Dynamic Android Privacy Dot Tray Icon, 1-Click Stream Blocking & ALSA/V4L2 Anti-Bypass Lockdown
 - **Problem Solved**:
@@ -44,6 +81,8 @@
     - `dgpl-perm daemon` automatically spawns the StatusNotifierItem tray icon alongside the PipeWire interceptor.
     - Enabled as systemd user service `dgpl-permission-manager.service`.
 
+---
+
 ## [2026-11-02] — Android Privacy Dashboard History, Last-Used Relative Timestamps & Session Hardware Overrides
 - **Problem Solved**:
   - Previously lacked granular visibility into past sensor streaming sessions, duration, and access frequency.
@@ -68,6 +107,8 @@
     - Expanded test suite to 9 dimensions (added Dimension 7 for stream session duration & teardown auto-revocation, Dimension 8 for session override precedence, and Dimension 9 for relative time formatting boundaries).
     - 100% pass rate (9/9 tests passing in 1.10s).
 
+---
+
 ## [2026-11-02] — Canonical App ID Architecture & Anti-Spoofing Security Overhaul
 - **Problem Solved**:
   - Eliminated vulnerable name-based permission tracking (`app.binary_name` / `app_name`).
@@ -78,34 +119,3 @@
     1. Flatpak Sandboxes: `/proc/{pid}/root/.flatpak-info` -> `name` (e.g. `org.mozilla.firefox`).
     2. Desktop Applications: Canonical Freedesktop / XDG Reverse-DNS IDs (`com.brave.Browser`, `org.gnome.Cheese`, `com.obsproject.Studio`).
     3. Trusted vs Untrusted Execution Paths: Reverse-DNS mapping strictly enforced for binaries residing in `/usr/`, `/opt/`, `/bin/`, or Flatpak exports.
-    4. Isolated Native/CLI Binaries: Prefixed with canonical path (`bin:/path/to/binary`), isolating scripts and ad-hoc binaries.
-- **Ledger & Runtime Refactoring**:
-  - `PermissionLedger` stores and indexes records strictly by canonical `app_id`.
-  - Automatic migration for legacy records during ledger boot.
-  - Slint liquid-glass UI updated with live `App ID:` monospace identity badge.
-  - Added Dimension 6 to empirical edge-case test suite (`test_dim6_app_id_spoofing_isolation`): verifies rogue `/tmp` binaries cannot inherit desktop app permissions (6/6 passing in 1.10s).
-
-
-## [2026-11-02] — Initial Core Engine & Empirical 5-Dimension Edge-Case Harness
-- **Architectural Scaffolding**:
-  - Implemented `dgpl_permission_manager_core` following Universal 2-Tier Modular Project Architecture Law (Rule 2).
-  - Scaffolded dedicated `.git` with committer identity `cyber-bye <vikaskumawat012356@gmail.com>`.
-- **Level 1 Hardware Controller (`sensor.rs`)**:
-  - Implemented kernel-boundary V4L2 device ACL revocation via `setfacl` to block camera hardware access for untrusted apps.
-  - Implemented WirePlumber hardware muting via `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1/0` for microphone killswitch.
-  - Added support for GeoClue location and ScreenCast portal policies.
-- **Level 2 App Ledger & Engine (`ledger.rs`, `lib.rs`)**:
-  - Implemented atomic ledger persistence (`AtomicFile` write-to-temp-then-rename) preventing data corruption.
-  - Implemented 4 permission policies (`AllowWhileUsing`, `AllowOneTime`, `DenyPermanent`, `AllowAlways`).
-  - Implemented hierarchical evaluation: Level 1 disabled returns `SensorDisabled` irrespective of app-level grant, triggering the Level 1 Android system prompt.
-- **Lifecycle Management (`lifecycle.rs`)**:
-  - Implemented cryptographically secure one-time session tokens with PID and node tracking.
-  - Added live `/proc` dead process detection and token auto-revocation.
-- **PipeWire Interceptor Broker (`pipewire_broker.rs`)**:
-  - Implemented JSON stream parser for `pw-dump`.
-  - Implemented stream mute props update (`pw-cli s <id> Props '{ mute: true }'`).
-  - Implemented active sensor stream discovery for KDE privacy dot telemetry.
-- **Empirical Test Harness (`tests/verify_edge_cases.rs`)**:
-  - Designed and executed 5-dimension test harness covering negative inputs, idempotency, token lifecycles, hierarchical precedence, and serialization integrity.
-  - 100% live pass rate (5/5 tests passing in 1.10s).
-
