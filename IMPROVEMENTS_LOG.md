@@ -1,5 +1,23 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-02] — System Tray 1-Click Activation, Active Status Glow Badges, and Android "Ask Every Time" Integration
+- **Problems Solved**:
+  1. **System Tray Left-Click Inactivity**:
+     - *Root Cause*: `PrivacyTray` implemented `ksni::Tray` but left the default empty implementations for `activate()` and `secondary_activate()`, causing left-clicks on the panel icon to register as no-ops.
+     - *Resolution*: Implemented `activate(&mut self, _x: i32, _y: i32)` and `secondary_activate()` calling `PrivacyTray::launch_gui()` with 1000ms atomic debouncing and environment forwarding (`DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`), opening the visual OP Control Center window immediately.
+  2. **Unclear / Missing Active Permission State in GUI**:
+     - *Root Cause*: Button state checks used loose string equality matching (`app.mic-status == "While using app"`), but backend labels varied (`"While using the app"` vs `"While using app"`), leading to silent evaluation failures where all buttons rendered with identical unselected gray styling.
+     - *Resolution*: Replaced string matching with 4 explicit typed boolean fields (`is_while_using`, `is_always`, `is_ask_everytime`, `is_denied`) in `AppPermissionItem`, added prominent `"Current: <Status>"` glowing badge pills (`#122b1f` green, `#2b2414` amber, `#381a1a` red), and added dynamic `(Active)` glowing state styling with high-contrast text and glowing borders (`#00e676`, `#00e5ff`, `#f59e0b`, `#ff5252`).
+  3. **Missing "Ask Every Time" Option**:
+     - *Root Cause*: While the core model had `PermissionState::AskEveryTime`, the runtime Slint GUI, tray context submenu, and CLI `grant` lacked an explicit interface for it.
+     - *Resolution*: Added `"❓ Ask"` action button in Slint UI, `"❓ Ask Every Time"` submenu in `PrivacyTray`, and updated CLI `dgpl-perm grant <app> <sensor> ask` to allow instant switching to per-use prompting.
+- **Architectural Enhancements**:
+  - Full end-to-end SQLite WAL persistence for `AskEveryTime` permissions.
+  - Automatic fallback defaults: unregistered or newly discovered apps default to `AskEveryTime`.
+  - Responsive button horizontal padding ensuring zero text clipping across display resolutions.
+
+---
+
 ## [2026-11-02] — OP Workstation Control Center Liquid-Glass Dashboard & SQLite WAL Architecture
 - **Problems Solved**:
   1. **Voice Failure on Reconnect / Restart**:
