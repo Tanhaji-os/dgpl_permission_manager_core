@@ -6,6 +6,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{AccessDecision, AppIdentity, PermissionState, SensorAccessMetadata, SensorStatus, SensorType, SensorUsageRecord};
+use crate::lifecycle::ProcessLifecycleTracker;
 
 pub const DEFAULT_SYSTEM_LEDGER_PATH: &str = "/var/lib/dgpl/permissions.json";
 
@@ -490,10 +491,12 @@ impl PermissionLedger {
                 if let Some(meta) = app_rec.last_used.get_mut(&sensor) {
                     meta.total_duration_seconds += duration;
                 }
-                // Auto-revoke "Only this time" permission immediately upon stream teardown
-                if let Some(PermissionState::OneTime { .. }) = app_rec.permissions.get(&sensor) {
-                    app_rec.permissions.remove(&sensor);
-                    one_time_revoked = true;
+                // Auto-revoke "Only this time" permission if process is dead or exited
+                if !ProcessLifecycleTracker::is_pid_alive(pid) {
+                    if let Some(PermissionState::OneTime { .. }) = app_rec.permissions.get(&sensor) {
+                        app_rec.permissions.remove(&sensor);
+                        one_time_revoked = true;
+                    }
                 }
             }
 
@@ -533,6 +536,10 @@ impl PermissionLedger {
     pub fn get_app_last_used(&self, app_id: &str, sensor: SensorType) -> Option<&SensorAccessMetadata> {
         let key = app_id.to_lowercase();
         self.data.apps.get(&key).and_then(|rec| rec.last_used.get(&sensor))
+    }
+
+    pub fn get_active_streams(&self) -> Vec<SensorUsageRecord> {
+        self.data.usage_history.iter().filter(|r| r.active).cloned().collect()
     }
 
     pub fn list_usage_history(&self, limit: usize) -> Vec<SensorUsageRecord> {

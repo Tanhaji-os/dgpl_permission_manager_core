@@ -1,3 +1,4 @@
+use std::ffi::CString;
 use std::fs;
 use crate::types::SensorType;
 
@@ -21,10 +22,112 @@ pub struct DirectDeviceAccess {
     pub process_name: String,
 }
 
+/// Linux kernel inotify-based hardware device watcher.
+/// Blocks in kernel poll() consuming 0.0% CPU when no device is being accessed.
+pub struct DeviceInotifyWatcher {
+    inotify_fd: i32,
+    watch_descriptors: Vec<i32>,
+}
+
+impl DeviceInotifyWatcher {
+    pub fn new() -> Option<Self> {
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if fd < 0 {
+            return None;
+        }
+
+        let mut watcher = Self {
+            inotify_fd: fd,
+            watch_descriptors: Vec::new(),
+        };
+        watcher.register_watches();
+        Some(watcher)
+    }
+
+    pub fn register_watches(&mut self) {
+        // Watch all /dev/video*
+        if let Ok(entries) = fs::read_dir("/dev") {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with("video") {
+                    let path = format!("/dev/{}", name_str);
+                    self.add_watch(&path);
+                }
+            }
+        }
+
+        // Watch all /dev/snd/pcm*c (capture devices)
+        if let Ok(entries) = fs::read_dir("/dev/snd") {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with("pcm") && name_str.ends_with('c') {
+                    let path = format!("/dev/snd/{}", name_str);
+                    self.add_watch(&path);
+                }
+            }
+        }
+    }
+
+    fn add_watch(&mut self, path: &str) {
+        if let Ok(c_path) = CString::new(path) {
+            let wd = unsafe {
+                libc::inotify_add_watch(self.inotify_fd, c_path.as_ptr(), libc::IN_OPEN)
+            };
+            if wd >= 0 {
+                self.watch_descriptors.push(wd);
+            }
+        }
+    }
+
+    /// Blocks in kernel poll() until an inotify open event occurs or timeout expires.
+    /// Returns true if an IN_OPEN event was detected. Consumes 0.0% CPU when blocked.
+    pub fn poll_open_event(&self, timeout_ms: i32) -> bool {
+        let mut pfd = libc::pollfd {
+            fd: self.inotify_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+
+        let ret = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        if ret > 0 && (pfd.revents & libc::POLLIN) != 0 {
+            // Drain the inotify event buffer
+            let mut buf = [0u8; 4096];
+            while unsafe {
+                libc::read(
+                    self.inotify_fd,
+                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.len(),
+                )
+            } > 0 {}
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl Drop for DeviceInotifyWatcher {
+    fn drop(&mut self) {
+        for wd in &self.watch_descriptors {
+            unsafe {
+                libc::inotify_rm_watch(self.inotify_fd, *wd);
+            }
+        }
+        if self.inotify_fd >= 0 {
+            unsafe {
+                libc::close(self.inotify_fd);
+            }
+        }
+    }
+}
+
 pub struct DirectDeviceInterceptor;
 
 impl DirectDeviceInterceptor {
-    /// Scans /proc/*/fd in near real-time for direct hardware opens of /dev/video* and /dev/snd/pcm*c
+    /// Scans /proc/*/fd for direct hardware opens of /dev/video* and /dev/snd/pcm*c.
+    /// Highly optimized: only reads /proc/{pid}/comm if a matching device fd is actually discovered.
     pub fn scan_direct_device_accesses() -> Vec<DirectDeviceAccess> {
         let mut results = Vec::new();
         let my_pid = std::process::id();
@@ -47,43 +150,66 @@ impl DirectDeviceInterceptor {
                 continue;
             }
 
-            let comm = fs::read_to_string(format!("/proc/{}/comm", pid))
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-
-            if SYSTEM_MANAGERS.contains(&comm.as_str()) {
-                continue;
-            }
-
             let fd_dir = format!("/proc/{}/fd", pid);
-            if let Ok(fds) = fs::read_dir(&fd_dir) {
-                for fd in fds.flatten() {
-                    if let Ok(link) = fs::read_link(fd.path()) {
-                        let path_str = link.to_string_lossy();
-                        if path_str.starts_with("/dev/video") {
+            let fds = match fs::read_dir(&fd_dir) {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+
+            for fd in fds.flatten() {
+                if let Ok(link) = fs::read_link(fd.path()) {
+                    let path_str = link.to_string_lossy();
+                    let sensor_opt = if path_str.starts_with("/dev/video") {
+                        Some(SensorType::Camera)
+                    } else if path_str.starts_with("/dev/snd/pcm") && path_str.ends_with('c') {
+                        Some(SensorType::Microphone)
+                    } else {
+                        None
+                    };
+
+                    if let Some(sensor) = sensor_opt {
+                        let comm = fs::read_to_string(format!("/proc/{}/comm", pid))
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string();
+
+                        if !SYSTEM_MANAGERS.contains(&comm.as_str()) {
                             results.push(DirectDeviceAccess {
                                 pid,
                                 device_path: path_str.to_string(),
-                                sensor: SensorType::Camera,
-                                process_name: comm.clone(),
+                                sensor,
+                                process_name: comm,
                             });
-                            break;
-                        } else if path_str.starts_with("/dev/snd/pcm") && path_str.ends_with('c') {
-                            results.push(DirectDeviceAccess {
-                                pid,
-                                device_path: path_str.to_string(),
-                                sensor: SensorType::Microphone,
-                                process_name: comm.clone(),
-                            });
-                            break;
                         }
+                        break;
                     }
                 }
             }
         }
 
         results
+    }
+
+    /// Fast single-PID check: returns true if pid still has the requested sensor device open.
+    /// Takes ~0.05ms (1 process only, zero whole-system proc scan).
+    pub fn is_device_still_open_by_pid(pid: u32, sensor: SensorType) -> bool {
+        let fd_dir = format!("/proc/{}/fd", pid);
+        let fds = match fs::read_dir(&fd_dir) {
+            Ok(f) => f,
+            Err(_) => return false,
+        };
+
+        for fd in fds.flatten() {
+            if let Ok(link) = fs::read_link(fd.path()) {
+                let path_str = link.to_string_lossy();
+                match sensor {
+                    SensorType::Camera if path_str.starts_with("/dev/video") => return true,
+                    SensorType::Microphone if path_str.starts_with("/dev/snd/pcm") && path_str.ends_with('c') => return true,
+                    _ => {}
+                }
+            }
+        }
+        false
     }
 
     /// Freezes the process with SIGSTOP immediately so it cannot capture video frames or audio buffers
