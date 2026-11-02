@@ -1,5 +1,29 @@
 # Improvements & Evolution Log — DGPL Permission Manager Core
 
+## [2026-11-02] — Android Privacy Dashboard History, Last-Used Relative Timestamps & Session Hardware Overrides
+- **Problem Solved**:
+  - Previously lacked granular visibility into past sensor streaming sessions, duration, and access frequency.
+  - No distinction existed between permanent hardware killswitches and temporary "only this time / this session" hardware overrides.
+  - "Only this time" app tokens did not auto-revoke upon PipeWire stream closure (stream teardown).
+- **Architectural Enhancements**:
+  - **Privacy Dashboard Timeline (`SensorUsageRecord` & `usage_history`)**:
+    - Stores chronological session records capturing `node_id`, `app_id`, `sensor`, `started_at_epoch`, `ended_at_epoch`, `duration_seconds`, `active`, and `permission_mode`.
+    - Automatically bounded to 1,000 historical records to prevent unbounded disk growth.
+    - CLI commands: `dgpl-perm history [limit]` and `dgpl-perm timeline`.
+  - **Last-Used Relative Timestamp Engine (`SensorAccessMetadata` & `last_used`)**:
+    - Tracks `last_used_epoch`, `last_used_ist`, `total_access_count`, and cumulative `total_duration_seconds` per app per sensor.
+    - Formats human-readable relative elapsed time (`"Just now"`, `"50s ago"`, `"5m ago"`, `"2h ago"`, `"3d ago"`, or `"Never used"`).
+    - Displayed in `dgpl-perm list`, `dgpl-perm status`, and prominently surfaced on the Slint liquid-glass UI prompt (`🕒 Last accessed: ...`).
+  - **Level 1 Session Overrides ("Enabled/Disabled this time")**:
+    - Added `session_sensor_overrides` with kernel `boot_id` lifecycle management.
+    - Session-scoped overrides take immediate precedence in runtime access gating, but revert to permanent state upon system reboot or explicit `clear-override`.
+    - CLI flag: `dgpl-perm sensor <name> <on|off|toggle> --session`.
+  - **Real-Time Stream Teardown Auto-Revocation**:
+    - PipeWire monitor detects closed nodes and invokes `record_sensor_stream_end`, which calculates session duration, updates `last_used` cumulative metadata, and immediately revokes one-time tokens in the ledger.
+  - **Empirical Multi-Dimension Test Suite**:
+    - Expanded test suite to 9 dimensions (added Dimension 7 for stream session duration & teardown auto-revocation, Dimension 8 for session override precedence, and Dimension 9 for relative time formatting boundaries).
+    - 100% pass rate (9/9 tests passing in 1.10s).
+
 ## [2026-11-02] — Canonical App ID Architecture & Anti-Spoofing Security Overhaul
 - **Problem Solved**:
   - Eliminated vulnerable name-based permission tracking (`app.binary_name` / `app_name`).
