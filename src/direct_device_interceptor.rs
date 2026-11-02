@@ -12,6 +12,9 @@ pub const SYSTEM_MANAGERS: &[&str] = &[
     "udevd",
     "dgpl-perm",
     "v4l2-ctl",
+    "plasmashell",
+    "kwin_wayland",
+    "kwin_x11",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +48,10 @@ impl DeviceInotifyWatcher {
     }
 
     pub fn register_watches(&mut self) {
+        // Watch directories for dynamic device node hotplug
+        self.add_watch_mask("/dev", libc::IN_CREATE);
+        self.add_watch_mask("/dev/snd", libc::IN_CREATE);
+
         // Watch all /dev/video*
         if let Ok(entries) = fs::read_dir("/dev") {
             for entry in entries.flatten() {
@@ -52,7 +59,7 @@ impl DeviceInotifyWatcher {
                 let name_str = name.to_string_lossy();
                 if name_str.starts_with("video") {
                     let path = format!("/dev/{}", name_str);
-                    self.add_watch(&path);
+                    self.add_watch_mask(&path, libc::IN_OPEN);
                 }
             }
         }
@@ -64,16 +71,16 @@ impl DeviceInotifyWatcher {
                 let name_str = name.to_string_lossy();
                 if name_str.starts_with("pcm") && name_str.ends_with('c') {
                     let path = format!("/dev/snd/{}", name_str);
-                    self.add_watch(&path);
+                    self.add_watch_mask(&path, libc::IN_OPEN);
                 }
             }
         }
     }
 
-    fn add_watch(&mut self, path: &str) {
+    fn add_watch_mask(&mut self, path: &str, mask: u32) {
         if let Ok(c_path) = CString::new(path) {
             let wd = unsafe {
-                libc::inotify_add_watch(self.inotify_fd, c_path.as_ptr(), libc::IN_OPEN)
+                libc::inotify_add_watch(self.inotify_fd, c_path.as_ptr(), mask)
             };
             if wd >= 0 {
                 self.watch_descriptors.push(wd);

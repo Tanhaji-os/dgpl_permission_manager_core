@@ -50,6 +50,14 @@ impl PipeWireBroker {
                 Some(SensorType::Microphone)
             } else if media_class == "Stream/Input/Video" {
                 Some(SensorType::Camera)
+            } else if media_class == "Stream/Output/Video" {
+                let app_name = props["application.name"].as_str().unwrap_or("").to_lowercase();
+                let binary = props["application.process.binary"].as_str().unwrap_or("").to_lowercase();
+                if app_name == "plasmashell" || binary == "plasmashell" || app_name.contains("kwin") || binary.contains("kwin") {
+                    None
+                } else {
+                    Some(SensorType::ScreenCast)
+                }
             } else {
                 None
             };
