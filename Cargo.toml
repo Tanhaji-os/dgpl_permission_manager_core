@@ -18,6 +18,7 @@ nix = { workspace = true }
 regex = { workspace = true }
 sha2 = { workspace = true }
 uuid = { workspace = true }
+rusqlite = { workspace = true }
 ctrlc = { workspace = true }
 
 [dev-dependencies]

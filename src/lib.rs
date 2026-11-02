@@ -1,4 +1,5 @@
 pub mod types;
+pub mod db;
 pub mod ledger;
 pub mod sensor;
 pub mod pipewire_broker;
@@ -8,6 +9,7 @@ pub mod portal_sync;
 pub mod direct_device_interceptor;
 
 pub use types::*;
+pub use db::*;
 pub use ledger::*;
 pub use sensor::*;
 pub use pipewire_broker::*;
@@ -158,7 +160,7 @@ impl PermissionEngine {
 
     pub fn get_app_last_used(&self, app_id: &str, sensor: SensorType) -> Option<SensorAccessMetadata> {
         let ledger = self.ledger.lock().unwrap();
-        ledger.get_app_last_used(app_id, sensor).cloned()
+        ledger.get_app_last_used(app_id, sensor)
     }
 
     pub fn record_stream_start(&self, node_id: u32, pid: u32, sensor: SensorType, mode: &str) -> String {
@@ -206,12 +208,33 @@ impl PermissionEngine {
         }
         for node_id in dead {
             streams.remove(&node_id);
-            if let Ok(mut ledger) = self.ledger.lock() {
+            if let Ok(mut ledger) = self.ledger.try_lock() {
                 ledger.record_sensor_stream_end(node_id);
             }
         }
 
-        let list: Vec<ActiveStreamInfo> = streams.values().cloned().collect();
+        let mut list: Vec<ActiveStreamInfo> = streams.values().cloned().collect();
+
+        // Fallback for independent CLI processes (e.g. `dgpl-perm status`)
+        if list.is_empty() {
+            if let Ok(ledger) = self.ledger.try_lock() {
+                for record in ledger.get_active_streams() {
+                    if record.pid > 0 && ProcessLifecycleTracker::is_pid_alive(record.pid) {
+                        list.push(ActiveStreamInfo {
+                            stream_id: record.node_id as u64,
+                            node_id: record.node_id,
+                            app_name: record.display_name,
+                            app_id: record.app_id,
+                            pid: record.pid,
+                            sensor: record.sensor,
+                            media_class: format!("Active ({})", record.permission_mode),
+                            started_at_ist: record.started_at_ist,
+                        });
+                    }
+                }
+            }
+        }
+
         let is_active = !list.is_empty();
         (is_active, list)
     }

@@ -1,6 +1,34 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppPermissionRecord {
+    #[serde(default)]
+    pub app_id: String,
+    pub display_name: String,
+    pub exe_path: String,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub permissions: HashMap<SensorType, PermissionState>,
+    #[serde(default)]
+    pub last_used: HashMap<SensorType, SensorAccessMetadata>,
+    pub updated_at_ist: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditLogEntry {
+    pub timestamp_ist: String,
+    #[serde(default)]
+    pub app_id: String,
+    pub app_name: String,
+    pub binary: String,
+    pub pid: u32,
+    pub sensor: SensorType,
+    pub action: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -23,6 +51,19 @@ impl fmt::Display for SensorType {
 }
 
 impl SensorType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SensorType::Camera => "camera",
+            SensorType::Microphone => "microphone",
+            SensorType::Location => "location",
+            SensorType::ScreenCast => "screencast",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        Self::from_str_loose(s).unwrap_or(SensorType::Microphone)
+    }
+
     pub fn icon(&self) -> &'static str {
         match self {
             SensorType::Camera => "📷",
@@ -53,6 +94,21 @@ pub enum SensorStatus {
 impl SensorStatus {
     pub fn is_enabled(&self) -> bool {
         matches!(self, SensorStatus::Enabled)
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SensorStatus::Enabled => "enabled",
+            SensorStatus::Disabled => "disabled",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        if s.eq_ignore_ascii_case("disabled") || s.eq_ignore_ascii_case("off") {
+            SensorStatus::Disabled
+        } else {
+            SensorStatus::Enabled
+        }
     }
 }
 

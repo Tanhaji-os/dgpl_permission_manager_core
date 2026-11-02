@@ -428,3 +428,101 @@ fn test_dim10_anti_bypass_alsa_and_hardware_protection() {
     }
 }
 
+#[test]
+fn test_dim11_sqlite_wal_persistence_and_concurrency() {
+    let tmp_file = NamedTempFile::new().unwrap();
+    let db_path = tmp_file.path().to_path_buf();
+
+    // 1. Initialize ledger with SQLite
+    let ledger = PermissionLedger::load_from_path(&db_path);
+
+    // 2. Multi-threaded concurrent read/write test (4 threads in WAL mode)
+    let mut handles = Vec::new();
+    for thread_idx in 0..4 {
+        let path_clone = db_path.clone();
+        let handle = thread::spawn(move || {
+            let mut local_ledger = PermissionLedger::load_from_path(&path_clone);
+            for i in 0..10 {
+                let app = AppIdentity {
+                    app_id: format!("com.test.app_{}_{}", thread_idx, i),
+                    display_name: format!("Test App {} {}", thread_idx, i),
+                    binary_name: format!("app_{}", thread_idx),
+                    exe_path: format!("/usr/bin/app_{}", thread_idx),
+                    sha256: "".to_string(),
+                    pid: 1000 + thread_idx * 100 + i,
+                    cmdline: "".to_string(),
+                };
+                local_ledger.grant_permission(&app, SensorType::Microphone, PermissionState::WhileUsingApp).unwrap();
+                let status = local_ledger.get_sensor_status(SensorType::Microphone);
+                assert!(status.is_enabled());
+            }
+        });
+        handles.push(handle);
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    // Verify all 40 apps were committed to SQLite
+    let apps = ledger.list_apps();
+    assert!(apps.len() >= 40, "SQLite must persist all 40 concurrently inserted apps");
+}
+
+#[test]
+fn test_dim12_stream_cut_vs_permanent_deny_and_unblock() {
+    let tmp_file = NamedTempFile::new().unwrap();
+    let mut ledger = PermissionLedger::load_from_path(tmp_file.path());
+
+    let brave = AppIdentity {
+        app_id: "com.brave.Browser".to_string(),
+        display_name: "Brave Browser".to_string(),
+        binary_name: "brave".to_string(),
+        exe_path: "/opt/brave-bin/brave".to_string(),
+        sha256: "".to_string(),
+        pid: 286866,
+        cmdline: "brave".to_string(),
+    };
+
+    // 1. Initial grant: While using the app
+    ledger.grant_permission(&brave, SensorType::Microphone, PermissionState::WhileUsingApp).unwrap();
+    assert_eq!(ledger.evaluate_access(&brave, SensorType::Microphone), AccessDecision::Allowed);
+
+    // 2. Stream started
+    let session_id = ledger.record_sensor_stream_start(100, &brave, SensorType::Microphone, "While using app");
+    assert!(!session_id.is_empty());
+    assert_eq!(ledger.get_active_streams().len(), 1);
+
+    // 3. Temporary stream cut (mute/close stream) WITHOUT permanent deny
+    let ended = ledger.record_sensor_stream_end(100).expect("Stream must end successfully");
+    assert_eq!(ended.node_id, 100);
+    assert_eq!(ledger.get_active_streams().len(), 0);
+
+    // Invariant: After stream cut, app permission MUST still be Allowed!
+    assert_eq!(
+        ledger.evaluate_access(&brave, SensorType::Microphone),
+        AccessDecision::Allowed,
+        "Temporary stream cut must NOT revoke or deny app permission!"
+    );
+
+    // 4. Subsequent new stream can start cleanly
+    let new_session = ledger.record_sensor_stream_start(101, &brave, SensorType::Microphone, "While using app");
+    assert!(!new_session.is_empty());
+    ledger.record_sensor_stream_end(101);
+
+    // 5. Deliberate permanent deny
+    ledger.grant_permission(&brave, SensorType::Microphone, PermissionState::Denied).unwrap();
+    match ledger.evaluate_access(&brave, SensorType::Microphone) {
+        AccessDecision::Denied { .. } => {}
+        other => panic!("Expected Denied decision, got {:?}", other),
+    }
+
+    // 6. Unblock via Permission Manager
+    ledger.grant_permission(&brave, SensorType::Microphone, PermissionState::WhileUsingApp).unwrap();
+    assert_eq!(
+        ledger.evaluate_access(&brave, SensorType::Microphone),
+        AccessDecision::Allowed,
+        "Unblocking app must immediately restore Allowed decision!"
+    );
+}
+
