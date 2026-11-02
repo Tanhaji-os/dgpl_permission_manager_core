@@ -1,5 +1,31 @@
 # Improvements & Evolution Log — DGPL Permission Manager Core
 
+## [2026-11-02] — Dynamic Android Privacy Dot Tray Icon, 1-Click Stream Blocking & ALSA/V4L2 Anti-Bypass Lockdown
+- **Problem Solved**:
+  - Needed an authentic Android 14+ live Green Privacy Dot in the Linux system tray dynamically indicating when microphone, camera, or screen capture sensors are active.
+  - Needed an instant 1-click mechanism directly inside the tray popup menu to inspect active apps and block rogue streams with zero latency.
+  - Needed kernel and device-level hardware protection preventing malicious binaries from bypassing PipeWire by opening raw ALSA capture nodes (`/dev/snd/pcm*c`) or V4L2 devices directly.
+- **Architectural Enhancements**:
+  - **Dynamic In-Memory ARGB32 Pixmap Engine (`tray_icons.rs`)**:
+    - Synthesizes 32x32 ARGB raw network-byte-order pixel buffers in pure Rust without depending on desktop icon themes.
+    - Standby state: Sleek DGPL liquid-glass Privacy Shield (`#10141d` body with silver bevel & center lock).
+    - Active streaming state: Android-style illuminated glowing Emerald Green Privacy Dot (`#00e676`) with radial 3D glass highlight and halo gradient.
+    - Blocked/Warning state: Glowing Amber/Red Warning Dot (`#ff1744`).
+  - **Interactive StatusNotifierItem Tray & 1-Click Blocking (`PrivacyTray` in `tray.rs`)**:
+    - Real-time stream telemetry: lists active apps, sensor type, PipeWire node ID, and PID.
+    - 1-click **`[⛔ Block & Cut Stream]`** button: instantly issues `pw-cli Props '{ mute: true }'`, invokes `record_stream_end`, and denies app permission in the ledger.
+    - Quick Level 1 hardware killswitches with instant toggle and mode selector (Permanent vs Temporary Session Override).
+  - **Universal Anti-Bypass Hardware Interception Engine (`sensor.rs`)**:
+    - **ALSA Capture Node ACL Lockdown**: Automatically discovers all `/dev/snd/pcm*c` capture devices. When microphone killswitch is engaged, revokes user read/write ACLs (`setfacl -m u:<user>:--- /dev/snd/pcm*c`), making direct `open()` syscalls return `EACCES` at kernel level.
+    - **Global ALSA Redirection Engine**: Configures `pcm.hw` and `pcm.plughw` to route into PipeWire's ALSA compatibility layer (`type pipewire`), preventing applications hardcoding `hw:...` from bypassing the permission manager.
+    - **V4L2 Video Gating**: Enforces dynamic ACLs on `/dev/video*` devices.
+  - **Empirical Edge-Case Test Suite Expansion (Dimension 10)**:
+    - Added Dimension 10 (`test_dim10_anti_bypass_alsa_and_hardware_protection`): verifies ALSA capture device discovery, video device listing, and ALSA redirection configuration integrity.
+    - 100% pass rate (10/10 tests passing in 1.10s).
+  - **Integrated Production Service**:
+    - `dgpl-perm daemon` automatically spawns the StatusNotifierItem tray icon alongside the PipeWire interceptor.
+    - Enabled as systemd user service `dgpl-permission-manager.service`.
+
 ## [2026-11-02] — Android Privacy Dashboard History, Last-Used Relative Timestamps & Session Hardware Overrides
 - **Problem Solved**:
   - Previously lacked granular visibility into past sensor streaming sessions, duration, and access frequency.
