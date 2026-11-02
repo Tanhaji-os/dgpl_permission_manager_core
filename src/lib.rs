@@ -38,7 +38,7 @@ impl PermissionEngine {
 
     pub fn grant_one_time(&self, pid: u32, sensor: SensorType, duration_secs: i64) -> String {
         let app = AppIdentity::from_pid(pid);
-        let token = self.lifecycle.generate_one_time_token(pid, &app.binary_name, duration_secs);
+        let token = self.lifecycle.generate_one_time_token(pid, &app.app_id, &app.binary_name, duration_secs);
         let now = Local::now().timestamp();
 
         let state = PermissionState::OneTime {
@@ -71,6 +71,28 @@ impl PermissionEngine {
         let state = PermissionState::Denied;
         let mut ledger = self.ledger.lock().unwrap();
         let _ = ledger.grant_permission(&app, sensor, state);
+    }
+
+    pub fn grant_by_app_id_or_query(
+        &self,
+        query: &str,
+        sensor: SensorType,
+        state: PermissionState,
+    ) -> Result<AppIdentity, String> {
+        let app = AppIdentity::from_query(query);
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.grant_permission(&app, sensor, state)
+            .map_err(|e| format!("Failed to grant permission: {}", e))?;
+        Ok(app)
+    }
+
+    pub fn revoke_by_app_id_or_query(
+        &self,
+        query: &str,
+        sensor: SensorType,
+    ) -> Result<bool, std::io::Error> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.revoke_permission(query, sensor)
     }
 
     pub fn set_sensor_hardware(&self, sensor: SensorType, status: SensorStatus) -> Result<(), String> {
@@ -116,3 +138,4 @@ impl Default for PermissionEngine {
         Self::new()
     }
 }
+

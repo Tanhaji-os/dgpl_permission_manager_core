@@ -94,12 +94,13 @@ impl PermissionState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AppIdentity {
-    pub binary_name: String,
-    pub exe_path: String,
-    pub sha256: String,
+    pub app_id: String,           // Primary Key / SSOT: Reverse-DNS or 'bin:/path'
+    pub display_name: String,     // Cosmetic human-readable label: "Brave Browser"
+    pub binary_name: String,      // Executable filename: "brave"
+    pub exe_path: String,         // Canonical absolute realpath: "/usr/bin/brave"
+    pub sha256: String,           // SHA-256 binary hash
     pub pid: u32,
     pub cmdline: String,
-    pub display_name: String,
 }
 
 impl AppIdentity {
@@ -128,42 +129,192 @@ impl AppIdentity {
             })
             .unwrap_or_default();
 
-        let display_name = format_display_name(&binary_name);
+        let app_id = resolve_app_id(pid, &exe_path, &binary_name);
+        let display_name = format_display_name(&app_id, &binary_name);
 
         Self {
+            app_id,
+            display_name,
             binary_name,
             exe_path,
             sha256: String::new(),
             pid,
             cmdline,
+        }
+    }
+
+    /// Resolve an AppIdentity from a user query (either App ID, binary name, or exe path)
+    pub fn from_query(query: &str) -> Self {
+        let clean_query = query.trim();
+
+        // 1. If query is already an explicit App ID (contains '.' or starts with 'bin:')
+        if clean_query.contains('.') || clean_query.starts_with("bin:") {
+            let app_id = clean_query.to_string();
+            let binary_name = app_id
+                .split('.')
+                .last()
+                .unwrap_or(&app_id)
+                .to_lowercase();
+            let display_name = format_display_name(&app_id, &binary_name);
+            return Self {
+                app_id,
+                display_name,
+                binary_name,
+                exe_path: format!("/usr/bin/{}", clean_query),
+                sha256: String::new(),
+                pid: 0,
+                cmdline: clean_query.to_string(),
+            };
+        }
+
+        // 2. If query is an absolute path (starts with '/')
+        if clean_query.starts_with('/') {
+            let exe_path = clean_query.to_string();
+            let binary_name = Path::new(&exe_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| clean_query.to_string());
+            let app_id = resolve_app_id(0, &exe_path, &binary_name);
+            let display_name = format_display_name(&app_id, &binary_name);
+            return Self {
+                app_id,
+                display_name,
+                binary_name,
+                exe_path,
+                sha256: String::new(),
+                pid: 0,
+                cmdline: clean_query.to_string(),
+            };
+        }
+
+        // 3. Loose binary name / executable lookup
+        let app_id = resolve_app_id(0, &format!("/usr/bin/{}", clean_query), clean_query);
+        let display_name = format_display_name(&app_id, clean_query);
+
+        Self {
+            app_id,
             display_name,
+            binary_name: clean_query.to_string(),
+            exe_path: format!("/usr/bin/{}", clean_query),
+            sha256: String::new(),
+            pid: 0,
+            cmdline: clean_query.to_string(),
         }
     }
 }
 
-fn format_display_name(binary: &str) -> String {
-    match binary.to_lowercase().as_str() {
-        "brave" | "brave-browser" => "Brave Browser".to_string(),
-        "chrome" | "google-chrome" | "google-chrome-stable" => "Google Chrome".to_string(),
-        "chromium" => "Chromium".to_string(),
-        "firefox" | "firefox-bin" => "Firefox".to_string(),
-        "zen-bin" | "zen-browser" => "Zen Browser".to_string(),
-        "floorp" => "Floorp Browser".to_string(),
-        "zoom" | "zoomwebviewhost" => "Zoom".to_string(),
-        "telegram-desktop" | "telegram" => "Telegram".to_string(),
-        "discord" | "vesktop" => "Discord".to_string(),
-        "obs" | "obs64" => "OBS Studio".to_string(),
-        "vlc" => "VLC Media Player".to_string(),
-        "cheese" => "Cheese Camera".to_string(),
-        "kamoso" => "Kamoso Camera".to_string(),
-        "pw-record" | "pw-cat" => "PipeWire Audio Recorder".to_string(),
-        "arecord" => "ALSA Audio Recorder".to_string(),
-        "ffmpeg" => "FFmpeg Recorder".to_string(),
+/// Resolves a canonical Android-style Application ID for Linux processes
+pub fn resolve_app_id(pid: u32, exe_path: &str, binary: &str) -> String {
+    // 1. Check Flatpak sandbox application ID
+    if pid > 0 {
+        let flatpak_info_path = format!("/proc/{}/root/.flatpak-info", pid);
+        if let Ok(info) = std::fs::read_to_string(&flatpak_info_path) {
+            for line in info.lines() {
+                if let Some(app_name) = line.strip_prefix("name=") {
+                    return app_name.trim().to_string();
+                }
+            }
+        }
+    }
+
+    // Security boundary: Only map to well-known reverse-DNS App IDs if exe_path is in standard trusted locations
+    // (/usr, /opt, /bin, or default system queries). Untrusted or temp paths (/tmp, /dev/shm, /var/tmp) must be isolated as 'bin:/path'!
+    let is_trusted_location = exe_path.starts_with("/usr/")
+        || exe_path.starts_with("/opt/")
+        || exe_path.starts_with("/bin/")
+        || exe_path == "unknown"
+        || exe_path.is_empty();
+
+    if is_trusted_location {
+        // 2. Canonical well-known application Reverse-DNS mapping
+        match binary.to_lowercase().as_str() {
+            "brave" | "brave-browser" => return "com.brave.Browser".to_string(),
+            "chrome" | "google-chrome" | "google-chrome-stable" => return "com.google.Chrome".to_string(),
+            "chromium" => return "org.chromium.Chromium".to_string(),
+            "firefox" | "firefox-bin" => return "org.mozilla.firefox".to_string(),
+            "zen-bin" | "zen-browser" => return "app.zen_browser.zen".to_string(),
+            "floorp" => return "one.ablaze.floorp".to_string(),
+            "zoom" | "zoomwebviewhost" => return "us.zoom.Zoom".to_string(),
+            "telegram-desktop" | "telegram" => return "org.telegram.desktop".to_string(),
+            "discord" | "vesktop" => return "com.discordapp.Discord".to_string(),
+            "obs" | "obs64" => return "com.obsproject.Studio".to_string(),
+            "vlc" => return "org.videolan.VLC".to_string(),
+            "cheese" => return "org.gnome.Cheese".to_string(),
+            "kamoso" => return "org.kde.kamoso".to_string(),
+            "pw-record" | "pw-cat" => return "org.freedesktop.pipewire.record".to_string(),
+            "arecord" => return "org.alsa-project.arecord".to_string(),
+            "ffmpeg" => return "org.ffmpeg.cli".to_string(),
+            _ => {}
+        }
+
+        // 3. Check XDG Desktop file in /usr/share/applications
+        let desktop_dirs = [
+            "/usr/share/applications",
+            "/var/lib/flatpak/exports/share/applications",
+        ];
+
+        for dir in &desktop_dirs {
+            let candidate = format!("{}/{}.desktop", dir, binary);
+            if Path::new(&candidate).exists() {
+                return binary.to_string();
+            }
+
+            // Search for desktop files containing this binary
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let file_name = entry.file_name().to_string_lossy().to_string();
+                    if file_name.ends_with(".desktop") && file_name.to_lowercase().contains(&binary.to_lowercase()) {
+                        return file_name.trim_end_matches(".desktop").to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Fallback for native CLI / system binaries / isolated binaries: canonical path ID
+    if !exe_path.is_empty() && exe_path != "unknown" {
+        format!("bin:{}", exe_path)
+    } else {
+        format!("bin:/usr/bin/{}", binary)
+    }
+}
+
+fn format_display_name(app_id: &str, binary: &str) -> String {
+    // If App ID is well-known Reverse-DNS, map to pretty brand title
+    match app_id {
+        "com.brave.Browser" => "Brave Browser".to_string(),
+        "com.google.Chrome" => "Google Chrome".to_string(),
+        "org.chromium.Chromium" => "Chromium".to_string(),
+        "org.mozilla.firefox" => "Firefox".to_string(),
+        "app.zen_browser.zen" => "Zen Browser".to_string(),
+        "one.ablaze.floorp" => "Floorp Browser".to_string(),
+        "us.zoom.Zoom" => "Zoom".to_string(),
+        "org.telegram.desktop" => "Telegram".to_string(),
+        "com.discordapp.Discord" => "Discord".to_string(),
+        "com.obsproject.Studio" => "OBS Studio".to_string(),
+        "org.videolan.VLC" => "VLC Media Player".to_string(),
+        "org.gnome.Cheese" => "Cheese Camera".to_string(),
+        "org.kde.kamoso" => "Kamoso Camera".to_string(),
+        "org.freedesktop.pipewire.record" => "PipeWire Audio Recorder".to_string(),
+        "org.alsa-project.arecord" => "ALSA Audio Recorder".to_string(),
+        "org.ffmpeg.cli" => "FFmpeg Recorder".to_string(),
         _ => {
-            let mut c = binary.chars();
-            match c.next() {
-                None => String::new(),
-                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+            if let Some(clean_bin) = app_id.strip_prefix("bin:") {
+                let name = Path::new(clean_bin)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| clean_bin.to_string());
+                let mut c = name.chars();
+                match c.next() {
+                    None => String::new(),
+                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                }
+            } else {
+                let mut c = binary.chars();
+                match c.next() {
+                    None => app_id.to_string(),
+                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                }
             }
         }
     }
@@ -183,6 +334,7 @@ pub struct ActiveStreamInfo {
     pub stream_id: u64,
     pub node_id: u32,
     pub pid: u32,
+    pub app_id: String,
     pub app_name: String,
     pub sensor: SensorType,
     pub media_class: String,

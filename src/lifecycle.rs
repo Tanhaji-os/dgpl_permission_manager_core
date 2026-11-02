@@ -7,6 +7,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone)]
 pub struct ActiveOneTimeToken {
     pub token: String,
+    pub app_id: String,
     pub pid: u32,
     pub binary: String,
     pub granted_at: i64,
@@ -32,13 +33,14 @@ impl ProcessLifecycleTracker {
         Path::new(&format!("/proc/{}", pid)).exists()
     }
 
-    pub fn generate_one_time_token(&self, pid: u32, binary: &str, duration_secs: i64) -> String {
+    pub fn generate_one_time_token(&self, pid: u32, app_id: &str, binary: &str, duration_secs: i64) -> String {
         let token = Uuid::new_v4().to_string();
         let now = Local::now().timestamp();
         let expires_at = now + duration_secs;
 
         let active_token = ActiveOneTimeToken {
             token: token.clone(),
+            app_id: app_id.to_string(),
             pid,
             binary: binary.to_string(),
             granted_at: now,

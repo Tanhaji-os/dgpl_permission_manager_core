@@ -18,9 +18,17 @@ fn test_dim1_negative_and_boundary_inputs() {
     // 2. Boundary: Unknown PID identity resolution
     let identity = AppIdentity::from_pid(99999999);
     assert_eq!(identity.pid, 99999999);
+    assert!(!identity.app_id.is_empty());
     assert!(!identity.binary_name.is_empty());
 
-    // 3. Boundary: Token validation with dead PID
+    // 3. Boundary: App ID query resolution
+    let resolved_brave = AppIdentity::from_query("brave");
+    assert_eq!(resolved_brave.app_id, "com.brave.Browser");
+
+    let resolved_custom = AppIdentity::from_query("/tmp/malicious/brave");
+    assert_eq!(resolved_custom.app_id, "bin:/tmp/malicious/brave");
+
+    // 4. Boundary: Token validation with dead PID
     assert!(!ProcessLifecycleTracker::is_pid_alive(99999999));
     assert!(!ProcessLifecycleTracker::is_pid_alive(0));
 }
@@ -31,6 +39,7 @@ fn test_dim2_idempotency_invariants() {
     let mut ledger = PermissionLedger::load_from_path(tmp_file.path());
 
     let app = AppIdentity {
+        app_id: "com.example.TestApp".to_string(),
         binary_name: "test-app".to_string(),
         exe_path: "/usr/bin/test-app".to_string(),
         sha256: "dummy-hash".to_string(),
@@ -62,11 +71,12 @@ fn test_dim3_one_time_token_lifecycle_and_expiration() {
     let lifecycle = ProcessLifecycleTracker::new();
 
     let my_pid = std::process::id();
-    let token = lifecycle.generate_one_time_token(my_pid, "self-test", 1); // 1-second token
+    let token = lifecycle.generate_one_time_token(my_pid, "org.test.SelfTest", "self-test", 1); // 1-second token
 
     assert!(lifecycle.is_token_valid(&token));
 
     let app = AppIdentity {
+        app_id: "org.test.SelfTest".to_string(),
         binary_name: "self-test".to_string(),
         exe_path: "/bin/self-test".to_string(),
         sha256: "".to_string(),
@@ -117,6 +127,7 @@ fn test_dim4_level1_and_level2_evaluation_hierarchy() {
     let mut ledger = PermissionLedger::load_from_path(tmp_file.path());
 
     let app = AppIdentity {
+        app_id: "com.brave.Browser".to_string(),
         binary_name: "brave".to_string(),
         exe_path: "/opt/brave-bin/brave".to_string(),
         sha256: "".to_string(),
@@ -167,6 +178,7 @@ fn test_dim5_round_trip_serialization_integrity() {
     {
         let mut ledger = PermissionLedger::load_from_path(&path);
         let app = AppIdentity {
+            app_id: "us.zoom.Zoom".to_string(),
             binary_name: "zoom".to_string(),
             exe_path: "/opt/zoom/zoom".to_string(),
             sha256: "abc123hash".to_string(),
@@ -184,6 +196,7 @@ fn test_dim5_round_trip_serialization_integrity() {
     assert_eq!(reloaded.get_sensor_status(SensorType::ScreenCast), SensorStatus::Disabled);
 
     let app_query = AppIdentity {
+        app_id: "us.zoom.Zoom".to_string(),
         binary_name: "zoom".to_string(),
         exe_path: "/opt/zoom/zoom".to_string(),
         sha256: "".to_string(),
@@ -196,3 +209,37 @@ fn test_dim5_round_trip_serialization_integrity() {
     let decision = ledger_mut.evaluate_access(&app_query, SensorType::Microphone);
     assert_eq!(decision, AccessDecision::Allowed);
 }
+
+#[test]
+fn test_dim6_app_id_spoofing_isolation() {
+    let tmp_file = NamedTempFile::new().unwrap();
+    let mut ledger = PermissionLedger::load_from_path(tmp_file.path());
+
+    // 1. Grant permission to authentic Brave Browser
+    let legit_brave = AppIdentity::from_query("brave");
+    assert_eq!(legit_brave.app_id, "com.brave.Browser");
+
+    ledger.grant_permission(&legit_brave, SensorType::Microphone, PermissionState::AllowAlways).unwrap();
+    assert_eq!(ledger.evaluate_access(&legit_brave, SensorType::Microphone), AccessDecision::Allowed);
+
+    // 2. An attacker creates a binary named "brave" in /tmp/attacker/brave
+    let rogue_brave = AppIdentity {
+        app_id: "bin:/tmp/attacker/brave".to_string(),
+        display_name: "Brave Browser".to_string(), // Spoofed display name!
+        binary_name: "brave".to_string(),          // Spoofed binary name!
+        exe_path: "/tmp/attacker/brave".to_string(),
+        sha256: "rogue-hash".to_string(),
+        pid: 6666,
+        cmdline: "/tmp/attacker/brave".to_string(),
+    };
+
+    // 3. Verify the rogue binary CANNOT hijack the permission because its App ID is different!
+    let rogue_decision = ledger.evaluate_access(&rogue_brave, SensorType::Microphone);
+    match rogue_decision {
+        AccessDecision::NeedsAppPermissionPrompt { app, .. } => {
+            assert_eq!(app.app_id, "bin:/tmp/attacker/brave");
+        }
+        other => panic!("Security Breach! Rogue binary inherited permissions: {:?}", other),
+    }
+}
+

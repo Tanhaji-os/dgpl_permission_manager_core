@@ -19,10 +19,13 @@ impl GeoClueAgentServer {
 
         // Level 1: Is Location globally enabled?
         let sensor_status = ledger_guard.get_sensor_status(SensorType::Location);
+        let app = AppIdentity::from_query(desktop_id);
+
         if !sensor_status.is_enabled() {
             ledger_guard.log_event(
-                desktop_id,
-                desktop_id,
+                &app.app_id,
+                &app.display_name,
+                &app.binary_name,
                 0,
                 SensorType::Location,
                 "Location request blocked (Global Sensor OFF)",
@@ -31,15 +34,6 @@ impl GeoClueAgentServer {
         }
 
         // Level 2: Evaluate app permission
-        let app = AppIdentity {
-            binary_name: desktop_id.to_string(),
-            exe_path: desktop_id.to_string(),
-            sha256: String::new(),
-            pid: 0,
-            cmdline: desktop_id.to_string(),
-            display_name: desktop_id.to_string(),
-        };
-
         match ledger_guard.evaluate_access(&app, SensorType::Location) {
             crate::types::AccessDecision::Allowed => (true, req_accuracy_level),
             crate::types::AccessDecision::OneTimeAllowed { .. } => (true, req_accuracy_level),
@@ -48,8 +42,9 @@ impl GeoClueAgentServer {
             crate::types::AccessDecision::NeedsAppPermissionPrompt { .. } => {
                 // By default for automated queries, if unprompted, allow coarse accuracy (city-level 4) or prompt
                 ledger_guard.log_event(
-                    desktop_id,
-                    desktop_id,
+                    &app.app_id,
+                    &app.display_name,
+                    &app.binary_name,
                     0,
                     SensorType::Location,
                     "GeoClue Prompt Required",
@@ -59,3 +54,4 @@ impl GeoClueAgentServer {
         }
     }
 }
+

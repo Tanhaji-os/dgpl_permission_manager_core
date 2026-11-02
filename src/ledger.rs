@@ -11,6 +11,8 @@ pub const DEFAULT_SYSTEM_LEDGER_PATH: &str = "/var/lib/dgpl/permissions.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppPermissionRecord {
+    #[serde(default)]
+    pub app_id: String,
     pub display_name: String,
     pub exe_path: String,
     #[serde(default)]
@@ -23,6 +25,8 @@ pub struct AppPermissionRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditLogEntry {
     pub timestamp_ist: String,
+    #[serde(default)]
+    pub app_id: String,
     pub app_name: String,
     pub binary: String,
     pub pid: u32,
@@ -70,7 +74,18 @@ impl PermissionLedger {
     pub fn load_from_path(path: &Path) -> Self {
         if path.exists() {
             if let Ok(content) = fs::read_to_string(path) {
-                if let Ok(data) = serde_json::from_str::<PermissionLedgerData>(&content) {
+                if let Ok(mut data) = serde_json::from_str::<PermissionLedgerData>(&content) {
+                    // Normalize records to ensure strict App ID keying
+                    let mut normalized_apps = HashMap::new();
+                    for (_k, mut record) in data.apps.drain() {
+                        if record.app_id.is_empty() {
+                            let resolved = AppIdentity::from_query(&record.display_name);
+                            record.app_id = resolved.app_id;
+                        }
+                        normalized_apps.insert(record.app_id.to_lowercase(), record);
+                    }
+                    data.apps = normalized_apps;
+
                     return Self {
                         file_path: path.to_path_buf(),
                         data,
@@ -137,6 +152,7 @@ impl PermissionLedger {
     pub fn set_sensor_status(&mut self, sensor: SensorType, status: SensorStatus) -> Result<(), std::io::Error> {
         self.data.sensors.insert(sensor, status);
         self.log_event(
+            "system",
             "System",
             "system",
             0,
@@ -160,7 +176,7 @@ impl PermissionLedger {
 
         // Step 2: Check Level 2 (App Permission Record)
         let now = Local::now().timestamp();
-        let key = app.binary_name.to_lowercase();
+        let key = app.app_id.to_lowercase();
 
         if let Some(record) = self.data.apps.get(&key) {
             if let Some(perm) = record.permissions.get(&sensor) {
@@ -206,10 +222,11 @@ impl PermissionLedger {
         sensor: SensorType,
         state: PermissionState,
     ) -> Result<(), std::io::Error> {
-        let key = app.binary_name.to_lowercase();
+        let key = app.app_id.to_lowercase();
         let now_str = Local::now().format("%Y-%m-%d %H:%M:%S IST").to_string();
 
         let record = self.data.apps.entry(key.clone()).or_insert_with(|| AppPermissionRecord {
+            app_id: app.app_id.clone(),
             display_name: app.display_name.clone(),
             exe_path: app.exe_path.clone(),
             sha256: app.sha256.clone(),
@@ -217,10 +234,12 @@ impl PermissionLedger {
             updated_at_ist: now_str.clone(),
         });
 
+        record.app_id = app.app_id.clone();
         record.permissions.insert(sensor, state.clone());
         record.updated_at_ist = now_str;
 
         self.log_event(
+            &app.app_id,
             &app.display_name,
             &app.binary_name,
             app.pid,
@@ -231,15 +250,23 @@ impl PermissionLedger {
         self.save()
     }
 
-    pub fn revoke_permission(&mut self, binary: &str, sensor: SensorType) -> Result<bool, std::io::Error> {
-        let key = binary.to_lowercase();
-        let display_name_opt = self.data.apps.get(&key).map(|r| r.display_name.clone());
-        if let Some(display_name) = display_name_opt {
-            if let Some(record) = self.data.apps.get_mut(&key) {
+    pub fn revoke_permission(&mut self, app_id_or_query: &str, sensor: SensorType) -> Result<bool, std::io::Error> {
+        let mut target_key = app_id_or_query.to_lowercase();
+        if !self.data.apps.contains_key(&target_key) {
+            let resolved = AppIdentity::from_query(app_id_or_query);
+            if self.data.apps.contains_key(&resolved.app_id.to_lowercase()) {
+                target_key = resolved.app_id.to_lowercase();
+            }
+        }
+
+        let app_info_opt = self.data.apps.get(&target_key).map(|r| (r.app_id.clone(), r.display_name.clone(), r.exe_path.clone()));
+        if let Some((app_id, display_name, exe_path)) = app_info_opt {
+            if let Some(record) = self.data.apps.get_mut(&target_key) {
                 if record.permissions.remove(&sensor).is_some() {
                     self.log_event(
+                        &app_id,
                         &display_name,
-                        binary,
+                        &exe_path,
                         0,
                         sensor,
                         "Permission Revoked",
@@ -308,10 +335,11 @@ impl PermissionLedger {
         &self.data.audit_log
     }
 
-    pub fn log_event(&mut self, app_name: &str, binary: &str, pid: u32, sensor: SensorType, action: &str) {
+    pub fn log_event(&mut self, app_id: &str, app_name: &str, binary: &str, pid: u32, sensor: SensorType, action: &str) {
         let now_ist = Local::now().format("%Y-%m-%d %H:%M:%S IST").to_string();
         self.data.audit_log.push(AuditLogEntry {
             timestamp_ist: now_ist,
+            app_id: app_id.to_string(),
             app_name: app_name.to_string(),
             binary: binary.to_string(),
             pid,
@@ -321,7 +349,8 @@ impl PermissionLedger {
 
         // Keep last 500 audit entries
         if self.data.audit_log.len() > 500 {
-            self.data.audit_log.drain(0..self.data.audit_log.len() - 500);
+            let overflow = self.data.audit_log.len() - 500;
+            self.data.audit_log.drain(0..overflow);
         }
     }
 }

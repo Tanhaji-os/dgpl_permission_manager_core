@@ -10,6 +10,7 @@ pub struct PipeWireBroker;
 pub struct DetectedStream {
     pub node_id: u32,
     pub pid: u32,
+    pub app_id: String,
     pub app_name: String,
     pub binary: String,
     pub sensor: SensorType,
@@ -62,25 +63,30 @@ impl PipeWireBroker {
                     .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
                     .unwrap_or(0) as u32;
 
-                let binary = props["application.process.binary"]
-                    .as_str()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| {
-                        if pid > 0 {
-                            AppIdentity::from_pid(pid).binary_name
-                        } else {
-                            "unknown".to_string()
-                        }
-                    });
+                let app_identity = if pid > 0 {
+                    AppIdentity::from_pid(pid)
+                } else {
+                    let raw_name = props["application.name"].as_str().unwrap_or("unknown");
+                    AppIdentity::from_query(raw_name)
+                };
 
-                let app_name = props["application.name"]
-                    .as_str()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| AppIdentity::from_pid(pid).display_name);
+                let app_id = app_identity.app_id;
+                let binary = if !app_identity.binary_name.is_empty() {
+                    app_identity.binary_name
+                } else {
+                    props["application.process.binary"].as_str().unwrap_or("unknown").to_string()
+                };
+
+                let app_name = if !app_identity.display_name.is_empty() {
+                    app_identity.display_name
+                } else {
+                    props["application.name"].as_str().unwrap_or(&app_id).to_string()
+                };
 
                 streams.push(DetectedStream {
                     node_id,
                     pid,
+                    app_id,
                     app_name,
                     binary,
                     sensor,
@@ -117,6 +123,7 @@ impl PipeWireBroker {
                 stream_id: s.node_id as u64,
                 node_id: s.node_id,
                 pid: s.pid,
+                app_id: s.app_id,
                 app_name: s.app_name,
                 sensor: s.sensor,
                 media_class: s.media_class,
