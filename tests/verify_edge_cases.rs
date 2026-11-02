@@ -243,3 +243,158 @@ fn test_dim6_app_id_spoofing_isolation() {
     }
 }
 
+#[test]
+fn test_dim7_stream_session_duration_and_onetime_auto_revocation() {
+    let tmp_file = NamedTempFile::new().unwrap();
+    let mut ledger = PermissionLedger::load_from_path(tmp_file.path());
+
+    let app = AppIdentity {
+        app_id: "org.gnome.Cheese".to_string(),
+        binary_name: "cheese".to_string(),
+        exe_path: "/usr/bin/cheese".to_string(),
+        sha256: "cheese-hash".to_string(),
+        pid: 7777,
+        cmdline: "cheese".to_string(),
+        display_name: "Cheese Webcam".to_string(),
+    };
+
+    let now = chrono::Local::now().timestamp();
+    // 1. Grant one-time permission
+    ledger.grant_permission(
+        &app,
+        SensorType::Camera,
+        PermissionState::OneTime {
+            token: "temp-cheese-token".to_string(),
+            granted_at: now,
+            expires_at: now + 3600,
+        },
+    ).unwrap();
+
+    // 2. Start stream
+    let node_id = 42;
+    let session_id = ledger.record_sensor_stream_start(node_id, &app, SensorType::Camera, "Only this time");
+    assert!(!session_id.is_empty());
+
+    // Verify stream is listed as active in history
+    let history = ledger.list_usage_history(10);
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].node_id, 42);
+    assert!(history[0].active);
+    assert_eq!(history[0].app_id, "org.gnome.Cheese");
+
+    // Sleep a tiny bit to simulate stream running
+    thread::sleep(Duration::from_millis(50));
+
+    // 3. Stop stream (PipeWire node destroyed)
+    let finished = ledger.record_sensor_stream_end(node_id);
+    assert!(finished.is_some());
+    let finished_record = finished.unwrap();
+    assert!(!finished_record.active);
+    assert!(finished_record.ended_at_epoch.is_some());
+    assert!(finished_record.duration_seconds.is_some());
+
+    // 4. Verify last_used metadata was recorded
+    let meta = ledger.get_app_last_used("org.gnome.Cheese", SensorType::Camera);
+    assert!(meta.is_some());
+    let meta_val = meta.unwrap();
+    assert_eq!(meta_val.total_access_count, 1);
+    assert!(meta_val.last_used_epoch > 0);
+
+    // 5. CRUCIAL ANDROID INVARIANT: "Only this time" permission is AUTO-REVOKED once stream ends!
+    let next_eval = ledger.evaluate_access(&app, SensorType::Camera);
+    match next_eval {
+        AccessDecision::NeedsAppPermissionPrompt { sensor, app: returned_app } => {
+            assert_eq!(sensor, SensorType::Camera);
+            assert_eq!(returned_app.app_id, "org.gnome.Cheese");
+        }
+        other => panic!("Expected NeedsAppPermissionPrompt after stream teardown, got {:?}", other),
+    }
+}
+
+#[test]
+fn test_dim8_session_override_vs_permanent_hierarchy() {
+    let tmp_file = NamedTempFile::new().unwrap();
+    let mut ledger = PermissionLedger::load_from_path(tmp_file.path());
+
+    // Default: Permanent state is Enabled
+    assert_eq!(ledger.get_sensor_status(SensorType::Microphone), SensorStatus::Enabled);
+    assert_eq!(ledger.get_sensor_status_details(SensorType::Microphone), (SensorStatus::Enabled, false));
+
+    // 1. Set permanent state to Disabled
+    ledger.set_sensor_status(SensorType::Microphone, SensorStatus::Disabled).unwrap();
+    assert_eq!(ledger.get_sensor_status(SensorType::Microphone), SensorStatus::Disabled);
+    assert_eq!(ledger.get_sensor_status_details(SensorType::Microphone), (SensorStatus::Disabled, false));
+
+    // 2. Set temporary session override ("Enable this time")
+    ledger.set_session_sensor_status(SensorType::Microphone, SensorStatus::Enabled);
+    // Invariant: Session override takes precedence over permanent Disabled!
+    assert_eq!(ledger.get_sensor_status(SensorType::Microphone), SensorStatus::Enabled);
+    assert_eq!(ledger.get_sensor_status_details(SensorType::Microphone), (SensorStatus::Enabled, true));
+
+    // 3. Clear session override -> reverts to permanent Disabled
+    ledger.clear_session_sensor_override(SensorType::Microphone);
+    assert_eq!(ledger.get_sensor_status(SensorType::Microphone), SensorStatus::Disabled);
+    assert_eq!(ledger.get_sensor_status_details(SensorType::Microphone), (SensorStatus::Disabled, false));
+
+    // 4. Invariant: Setting permanent state clears any active session override
+    ledger.set_session_sensor_status(SensorType::Microphone, SensorStatus::Enabled);
+    assert_eq!(ledger.get_sensor_status_details(SensorType::Microphone), (SensorStatus::Enabled, true));
+    ledger.set_sensor_status(SensorType::Microphone, SensorStatus::Enabled).unwrap();
+    assert_eq!(ledger.get_sensor_status_details(SensorType::Microphone), (SensorStatus::Enabled, false));
+}
+
+#[test]
+fn test_dim9_relative_time_and_duration_formatting() {
+    let now = 1000000;
+
+    // 1. Relative time string formatting
+    let meta_never = SensorAccessMetadata { last_used_epoch: 0, ..Default::default() };
+    assert_eq!(meta_never.relative_time_string(now), "Never used");
+
+    let meta_just_now = SensorAccessMetadata { last_used_epoch: now - 15, ..Default::default() };
+    assert_eq!(meta_just_now.relative_time_string(now), "Just now");
+
+    let meta_secs = SensorAccessMetadata { last_used_epoch: now - 50, ..Default::default() };
+    assert_eq!(meta_secs.relative_time_string(now), "50s ago");
+
+    let meta_mins = SensorAccessMetadata { last_used_epoch: now - 300, ..Default::default() };
+    assert_eq!(meta_mins.relative_time_string(now), "5m ago");
+
+    let meta_hours = SensorAccessMetadata { last_used_epoch: now - 7200, ..Default::default() };
+    assert_eq!(meta_hours.relative_time_string(now), "2h ago");
+
+    let meta_days = SensorAccessMetadata { last_used_epoch: now - 259200, ..Default::default() };
+    assert_eq!(meta_days.relative_time_string(now), "3d ago");
+
+    // 2. Duration formatting
+    let rec_short = SensorUsageRecord {
+        session_id: "s1".to_string(),
+        node_id: 1,
+        app_id: "test".to_string(),
+        display_name: "test".to_string(),
+        binary: "test".to_string(),
+        pid: 1,
+        sensor: SensorType::Microphone,
+        started_at_epoch: now - 45,
+        started_at_ist: "".to_string(),
+        ended_at_epoch: Some(now),
+        ended_at_ist: None,
+        duration_seconds: Some(45),
+        active: false,
+        permission_mode: "".to_string(),
+    };
+    assert_eq!(rec_short.formatted_duration(now), "45s");
+
+    let rec_med = SensorUsageRecord {
+        duration_seconds: Some(135),
+        ..rec_short.clone()
+    };
+    assert_eq!(rec_med.formatted_duration(now), "2m 15s");
+
+    let rec_long = SensorUsageRecord {
+        duration_seconds: Some(3670),
+        ..rec_short
+    };
+    assert_eq!(rec_long.formatted_duration(now), "1h 1m");
+}
+

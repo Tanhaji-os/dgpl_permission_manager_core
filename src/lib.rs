@@ -126,6 +126,52 @@ impl PermissionEngine {
         Ok(new_status)
     }
 
+    pub fn set_sensor_hardware_this_time(&self, sensor: SensorType, status: SensorStatus) -> Result<(), String> {
+        let enabled = status.is_enabled();
+
+        match sensor {
+            SensorType::Camera => SensorHardwareController::set_camera_state(enabled)?,
+            SensorType::Microphone => SensorHardwareController::set_microphone_state(enabled)?,
+            SensorType::Location => SensorHardwareController::set_location_state(enabled)?,
+            SensorType::ScreenCast => {}
+        }
+
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.set_session_sensor_status(sensor, status);
+        Ok(())
+    }
+
+    pub fn get_sensor_hardware(&self, sensor: SensorType) -> SensorStatus {
+        let ledger = self.ledger.lock().unwrap();
+        ledger.get_sensor_status(sensor)
+    }
+
+    pub fn get_sensor_status_details(&self, sensor: SensorType) -> (SensorStatus, bool) {
+        let ledger = self.ledger.lock().unwrap();
+        ledger.get_sensor_status_details(sensor)
+    }
+
+    pub fn get_app_last_used(&self, app_id: &str, sensor: SensorType) -> Option<SensorAccessMetadata> {
+        let ledger = self.ledger.lock().unwrap();
+        ledger.get_app_last_used(app_id, sensor).cloned()
+    }
+
+    pub fn record_stream_start(&self, node_id: u32, pid: u32, sensor: SensorType, mode: &str) -> String {
+        let app = AppIdentity::from_pid(pid);
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.record_sensor_stream_start(node_id, &app, sensor, mode)
+    }
+
+    pub fn record_stream_end(&self, node_id: u32) -> Option<SensorUsageRecord> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.record_sensor_stream_end(node_id)
+    }
+
+    pub fn get_history(&self, limit: usize) -> Vec<SensorUsageRecord> {
+        let ledger = self.ledger.lock().unwrap();
+        ledger.list_usage_history(limit)
+    }
+
     pub fn get_privacy_dot_active(&self) -> (bool, Vec<ActiveStreamInfo>) {
         let active = PipeWireBroker::get_privacy_indicator_streams();
         let is_active = !active.is_empty();

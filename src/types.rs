@@ -90,6 +90,112 @@ impl PermissionState {
             PermissionState::AskEveryTime => "Ask every time",
         }
     }
+
+    pub fn is_one_time(&self) -> bool {
+        matches!(self, PermissionState::OneTime { .. })
+    }
+
+    pub fn remaining_seconds(&self, now: i64) -> Option<i64> {
+        match self {
+            PermissionState::OneTime { expires_at, .. } => {
+                let rem = expires_at - now;
+                Some(if rem > 0 { rem } else { 0 })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn status_badge(&self, now: i64) -> String {
+        match self {
+            PermissionState::AllowAlways => "Allow Always (Permanent)".to_string(),
+            PermissionState::WhileUsingApp => "While using the app (Foreground)".to_string(),
+            PermissionState::OneTime { expires_at, .. } => {
+                if now < *expires_at {
+                    let rem = expires_at - now;
+                    format!("Only this time (Active: {}s remaining)", rem)
+                } else {
+                    "Only this time (Expired)".to_string()
+                }
+            }
+            PermissionState::Denied => "Don't allow (Denied)".to_string(),
+            PermissionState::AskEveryTime => "Ask every time".to_string(),
+        }
+    }
+}
+
+/// Metadata tracking historical sensor access per app
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SensorAccessMetadata {
+    #[serde(default)]
+    pub last_used_epoch: i64,
+    #[serde(default)]
+    pub last_used_ist: String,
+    #[serde(default)]
+    pub total_access_count: u64,
+    #[serde(default)]
+    pub total_duration_seconds: u64,
+}
+
+impl SensorAccessMetadata {
+    pub fn relative_time_string(&self, now_epoch: i64) -> String {
+        if self.last_used_epoch == 0 {
+            return "Never used".to_string();
+        }
+        let diff = now_epoch - self.last_used_epoch;
+        if diff < 0 {
+            return "Just now".to_string();
+        }
+        if diff < 45 {
+            "Just now".to_string()
+        } else if diff < 60 {
+            format!("{}s ago", diff)
+        } else if diff < 3600 {
+            format!("{}m ago", diff / 60)
+        } else if diff < 86400 {
+            format!("{}h ago", diff / 3600)
+        } else {
+            format!("{}d ago", diff / 86400)
+        }
+    }
+}
+
+/// Chronological record of a single sensor access session (Android Privacy Dashboard style)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SensorUsageRecord {
+    pub session_id: String,
+    pub node_id: u32,
+    pub app_id: String,
+    pub display_name: String,
+    pub binary: String,
+    pub pid: u32,
+    pub sensor: SensorType,
+    pub started_at_epoch: i64,
+    pub started_at_ist: String,
+    pub ended_at_epoch: Option<i64>,
+    pub ended_at_ist: Option<String>,
+    pub duration_seconds: Option<u64>,
+    pub active: bool,
+    pub permission_mode: String,
+}
+
+impl SensorUsageRecord {
+    pub fn formatted_duration(&self, now_epoch: i64) -> String {
+        let dur = if let Some(d) = self.duration_seconds {
+            d
+        } else if self.active {
+            (now_epoch - self.started_at_epoch).max(0) as u64
+        } else {
+            0
+        };
+
+        if dur < 60 {
+            format!("{}s", dur)
+        } else if dur < 3600 {
+            format!("{}m {}s", dur / 60, dur % 60)
+        } else {
+            format!("{}h {}m", dur / 3600, (dur % 3600) / 60)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
