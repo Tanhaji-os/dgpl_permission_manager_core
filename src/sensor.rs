@@ -64,9 +64,66 @@ impl SensorHardwareController {
         devices
     }
 
+    pub fn discover_alsa_capture_devices() -> Vec<String> {
+        let mut devices = Vec::new();
+        if let Ok(entries) = fs::read_dir("/dev/snd") {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                // Audio capture PCM nodes always end with 'c' (e.g. pcmC2D0c, pcmC3D0c)
+                if name.starts_with("pcm") && name.ends_with('c') {
+                    devices.push(format!("/dev/snd/{}", name));
+                }
+            }
+        }
+        devices.sort();
+        devices
+    }
+
+    /// Enforces global ALSA configuration redirection so apps attempting raw 'hw:' access are routed to PipeWire
+    pub fn enforce_alsa_bypass_protection() {
+        if let Ok(home) = std::env::var("HOME") {
+            let asound_path = std::path::PathBuf::from(home).join(".asoundrc");
+            let config_content = "# DGPL Permission Manager: Anti-Bypass ALSA Redirection\n\
+                pcm.hw {\n    type pipewire\n}\n\
+                pcm.plughw {\n    type pipewire\n}\n";
+
+            let should_write = if asound_path.exists() {
+                fs::read_to_string(&asound_path)
+                    .map(|c| !c.contains("pcm.hw"))
+                    .unwrap_or(true)
+            } else {
+                true
+            };
+
+            if should_write {
+                let _ = fs::write(&asound_path, config_content);
+            }
+        }
+    }
+
     // --- Microphone Control ---
 
     pub fn set_microphone_state(enabled: bool) -> Result<(), String> {
+        let user = std::env::var("USER").unwrap_or_else(|_| "vikas".to_string());
+
+        // 1. Hardware ALSA capture device node ACL protection
+        // When microphone is disabled, revoke user read/write access to raw ALSA capture nodes
+        let alsa_nodes = Self::discover_alsa_capture_devices();
+        for node in &alsa_nodes {
+            let acl_arg = if enabled {
+                format!("u:{}:rw", user)
+            } else {
+                format!("u:{}:---", user)
+            };
+            let _ = Command::new("setfacl")
+                .args(["-m", &acl_arg, node])
+                .status();
+        }
+
+        // 2. Enforce ALSA redirection in user space
+        Self::enforce_alsa_bypass_protection();
+
+        // 3. PipeWire / WirePlumber software source mute
         let mute_val = if enabled { "0" } else { "1" };
         let status = Command::new("wpctl")
             .args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", mute_val])

@@ -398,3 +398,33 @@ fn test_dim9_relative_time_and_duration_formatting() {
     assert_eq!(rec_long.formatted_duration(now), "1h 1m");
 }
 
+#[test]
+fn test_dim10_anti_bypass_alsa_and_hardware_protection() {
+    use dgpl_permission_manager_core::sensor::SensorHardwareController;
+
+    // 1. ALSA capture device discovery
+    let capture_devices = SensorHardwareController::discover_alsa_capture_devices();
+    for dev in &capture_devices {
+        assert!(dev.starts_with("/dev/snd/pcm"));
+        assert!(dev.ends_with('c'), "Capture devices must end with 'c'");
+    }
+
+    // 2. Video device discovery
+    let video_devices = SensorHardwareController::discover_video_devices();
+    for dev in &video_devices {
+        assert!(dev.starts_with("/dev/video"));
+    }
+
+    // 3. ALSA bypass protection verification
+    SensorHardwareController::enforce_alsa_bypass_protection();
+    if let Ok(home) = std::env::var("HOME") {
+        let asound = std::path::PathBuf::from(home).join(".asoundrc");
+        if asound.exists() {
+            let content = std::fs::read_to_string(&asound).unwrap();
+            assert!(content.contains("pcm.hw"));
+            assert!(content.contains("pcm.plughw"));
+            assert!(content.contains("type pipewire"));
+        }
+    }
+}
+
