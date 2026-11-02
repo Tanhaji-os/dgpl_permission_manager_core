@@ -5,6 +5,7 @@ pub mod pipewire_broker;
 pub mod geoclue_agent;
 pub mod lifecycle;
 pub mod portal_sync;
+pub mod direct_device_interceptor;
 
 pub use types::*;
 pub use ledger::*;
@@ -13,6 +14,7 @@ pub use pipewire_broker::*;
 pub use geoclue_agent::*;
 pub use lifecycle::*;
 pub use portal_sync::*;
+pub use direct_device_interceptor::*;
 
 use std::sync::{Arc, Mutex};
 use chrono::Local;
@@ -173,7 +175,21 @@ impl PermissionEngine {
     }
 
     pub fn get_privacy_dot_active(&self) -> (bool, Vec<ActiveStreamInfo>) {
-        let active = PipeWireBroker::get_privacy_indicator_streams();
+        let mut active = PipeWireBroker::get_privacy_indicator_streams();
+        let direct = DirectDeviceInterceptor::scan_direct_device_accesses();
+        for d in direct {
+            let app = AppIdentity::from_pid(d.pid);
+            active.push(ActiveStreamInfo {
+                stream_id: d.pid as u64,
+                node_id: 1_000_000 + d.pid,
+                app_name: app.display_name,
+                app_id: app.app_id,
+                pid: d.pid,
+                sensor: d.sensor,
+                media_class: format!("DirectHardware ({})", d.device_path),
+                started_at_ist: chrono::Local::now().format("%Y-%m-%d %H:%M:%S IST").to_string(),
+            });
+        }
         let is_active = !active.is_empty();
         (is_active, active)
     }
