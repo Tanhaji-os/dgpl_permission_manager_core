@@ -1,5 +1,23 @@
 # Improvements & Evolution Log — DGPL Permission Manager Core
 
+## [2026-11-02] — Direct Hardware Device Interception & Default-Disallow Freeze Gating
+- **Problem Solved**:
+  - Standalone desktop applications (such as QR code scanners, OpenCV, and Qt/FFmpeg apps like `qrca`) open `/dev/video0` directly via V4L2 without routing through PipeWire.
+  - Previously, when the Level 1 Camera hardware switch was enabled, any process of user `vikas` could read `/dev/video0` without triggering the app-level permission prompt.
+  - A legacy background service (`privacy-monitor.service`) was passively sending notification alerts without actively blocking or prompting.
+- **Architectural Enhancements**:
+  - **`DirectDeviceInterceptor` Engine (`direct_device_interceptor.rs`)**:
+    - Continuously inspects `/proc/*/fd` every 100ms for direct character device opens of `/dev/video*` and `/dev/snd/pcm*c`.
+    - Automatically ignores internal system daemons (`pipewire`, `wireplumber`, `systemd`).
+  - **Kernel-Level Pre-Execution Freeze (`SIGSTOP` Gating)**:
+    - The millisecond an unauthorized application opens `/dev/video*`, `DirectDeviceInterceptor::freeze_pid(pid)` issues `SIGSTOP` before a single video frame or audio sample can be rendered.
+    - Prompts the user with the Slint liquid-glass permission dialog (`Allow <App> to use Camera?`).
+    - **Default-Disallowed Invariant**: If unprompted, access is blocked by default.
+    - If user selects `While using the app` or `Only this time`, `unfreeze_pid(pid)` issues `SIGCONT` and camera streaming proceeds with user authorization.
+    - If user selects `Don't allow` (or dismisses prompt), `terminate_pid(pid)` terminates the unauthorized access immediately.
+  - **Legacy Service Deprecation via Sudo MCP**:
+    - Executed `sudo_execute` to stop and disable the passive `privacy-monitor.service`, unifying all monitoring, interception, and gating under `dgpl-permission-manager.service`.
+
 ## [2026-11-02] — Dynamic Android Privacy Dot Tray Icon, 1-Click Stream Blocking & ALSA/V4L2 Anti-Bypass Lockdown
 - **Problem Solved**:
   - Needed an authentic Android 14+ live Green Privacy Dot in the Linux system tray dynamically indicating when microphone, camera, or screen capture sensors are active.
