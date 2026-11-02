@@ -16,6 +16,7 @@ pub use lifecycle::*;
 pub use portal_sync::*;
 pub use direct_device_interceptor::*;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use chrono::Local;
 
@@ -23,13 +24,15 @@ use chrono::Local;
 pub struct PermissionEngine {
     pub ledger: Arc<Mutex<PermissionLedger>>,
     pub lifecycle: Arc<ProcessLifecycleTracker>,
+    active_streams: Arc<Mutex<HashMap<u32, ActiveStreamInfo>>>,
 }
 
 impl PermissionEngine {
     pub fn new() -> Self {
         let ledger = Arc::new(Mutex::new(PermissionLedger::load_default()));
         let lifecycle = Arc::new(ProcessLifecycleTracker::new());
-        Self { ledger, lifecycle }
+        let active_streams = Arc::new(Mutex::new(HashMap::new()));
+        Self { ledger, lifecycle, active_streams }
     }
 
     pub fn evaluate_request(&self, pid: u32, sensor: SensorType) -> AccessDecision {
@@ -160,11 +163,29 @@ impl PermissionEngine {
 
     pub fn record_stream_start(&self, node_id: u32, pid: u32, sensor: SensorType, mode: &str) -> String {
         let app = AppIdentity::from_pid(pid);
+        let info = ActiveStreamInfo {
+            stream_id: node_id as u64,
+            node_id,
+            app_name: app.display_name.clone(),
+            app_id: app.app_id.clone(),
+            pid,
+            sensor,
+            media_class: format!("Active ({})", mode),
+            started_at_ist: Local::now().format("%Y-%m-%d %H:%M:%S IST").to_string(),
+        };
+        {
+            let mut streams = self.active_streams.lock().unwrap();
+            streams.insert(node_id, info);
+        }
         let mut ledger = self.ledger.lock().unwrap();
         ledger.record_sensor_stream_start(node_id, &app, sensor, mode)
     }
 
     pub fn record_stream_end(&self, node_id: u32) -> Option<SensorUsageRecord> {
+        {
+            let mut streams = self.active_streams.lock().unwrap();
+            streams.remove(&node_id);
+        }
         let mut ledger = self.ledger.lock().unwrap();
         ledger.record_sensor_stream_end(node_id)
     }
@@ -175,27 +196,24 @@ impl PermissionEngine {
     }
 
     pub fn get_privacy_dot_active(&self) -> (bool, Vec<ActiveStreamInfo>) {
-        let active_records = {
-            let ledger = self.ledger.lock().unwrap();
-            ledger.get_active_streams()
-        };
+        let mut streams = self.active_streams.lock().unwrap();
+        // Prune any streams whose process has died
+        let mut dead = Vec::new();
+        for (&node_id, info) in streams.iter() {
+            if info.pid > 0 && !ProcessLifecycleTracker::is_pid_alive(info.pid) {
+                dead.push(node_id);
+            }
+        }
+        for node_id in dead {
+            streams.remove(&node_id);
+            if let Ok(mut ledger) = self.ledger.lock() {
+                ledger.record_sensor_stream_end(node_id);
+            }
+        }
 
-        let active: Vec<ActiveStreamInfo> = active_records
-            .into_iter()
-            .map(|record| ActiveStreamInfo {
-                stream_id: record.node_id as u64,
-                node_id: record.node_id,
-                app_name: record.display_name,
-                app_id: record.app_id,
-                pid: record.pid,
-                sensor: record.sensor,
-                media_class: format!("Active ({})", record.permission_mode),
-                started_at_ist: record.started_at_ist,
-            })
-            .collect();
-
-        let is_active = !active.is_empty();
-        (is_active, active)
+        let list: Vec<ActiveStreamInfo> = streams.values().cloned().collect();
+        let is_active = !list.is_empty();
+        (is_active, list)
     }
 }
 

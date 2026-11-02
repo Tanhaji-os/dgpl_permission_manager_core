@@ -66,6 +66,12 @@ impl PipeWireBroker {
                 let node_id = item["id"].as_u64().unwrap_or(0) as u32;
                 let state = item["info"]["state"].as_str().unwrap_or("unknown").to_string();
 
+                // Only running streams represent active hardware sensor access!
+                // Suspended, idle, or paused streams do not capture frames or audio.
+                if state != "running" {
+                    continue;
+                }
+
                 let pid = props["application.process.id"]
                     .as_u64()
                     .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse::<u64>().ok()))

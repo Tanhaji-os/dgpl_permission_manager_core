@@ -108,6 +108,19 @@ impl PermissionLedger {
                         data.boot_id = current_boot_id;
                     }
 
+                    // Sanitize leftover active sessions from prior daemon sessions
+                    let now = Local::now().timestamp();
+                    let now_ist = Local::now().format("%Y-%m-%d %H:%M:%S IST").to_string();
+                    for record in &mut data.usage_history {
+                        if record.active {
+                            record.active = false;
+                            record.ended_at_epoch = Some(now);
+                            record.ended_at_ist = Some(now_ist.clone());
+                            let duration = (now - record.started_at_epoch).max(0) as u64;
+                            record.duration_seconds = Some(duration);
+                        }
+                    }
+
                     return Self {
                         file_path: path.to_path_buf(),
                         data,
@@ -410,6 +423,18 @@ impl PermissionLedger {
         let now = Local::now().timestamp();
         let now_ist = Local::now().format("%Y-%m-%d %H:%M:%S IST").to_string();
         let session_id = uuid::Uuid::new_v4().to_string();
+
+        // Close any prior active session on this node_id to avoid zombie duplicates
+        for record in self.data.usage_history.iter_mut().rev() {
+            if record.node_id == node_id && record.active {
+                record.active = false;
+                record.ended_at_epoch = Some(now);
+                record.ended_at_ist = Some(now_ist.clone());
+                let duration = (now - record.started_at_epoch).max(0) as u64;
+                record.duration_seconds = Some(duration);
+                break;
+            }
+        }
 
         let usage = SensorUsageRecord {
             session_id: session_id.clone(),
