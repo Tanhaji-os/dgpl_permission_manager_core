@@ -1,25 +1,25 @@
 [package]
 name = "dgpl-permission-manager-core"
-version.workspace = true
-edition.workspace = true
-authors.workspace = true
-license.workspace = true
-repository.workspace = true
+version = "1.0.0"
+edition = "2021"
+authors = ["Durbhasi Gurukulam Private Limited <support@durbhasigurukulam.com>"]
+license = "Proprietary"
+repository = "https://github.com/vk-alto-none/dgpl_permission_manager_core"
 description = "Core library for DGPL Permission Manager: Android-style runtime permissions, sensor killswitches, PipeWire stream broker, and GeoClue2 agent"
 
 [dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true }
-chrono = { workspace = true }
-tokio = { workspace = true }
-zbus = { workspace = true }
-libc = { workspace = true }
-nix = { workspace = true }
-regex = { workspace = true }
-sha2 = { workspace = true }
-uuid = { workspace = true }
-rusqlite = { workspace = true }
-ctrlc = { workspace = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1.38", features = ["full"] }
+zbus = { version = "4.4", default-features = false, features = ["tokio"] }
+libc = "0.2"
+nix = { version = "0.29", features = ["process", "signal", "fs", "user"] }
+regex = "1.10"
+sha2 = "0.10"
+uuid = { version = "1.8", features = ["v4", "serde"] }
+rusqlite = { version = "0.31", features = ["bundled"] }
+ctrlc = "3.4"
 
 [dev-dependencies]
 tempfile = "3.10"
