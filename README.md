@@ -77,3 +77,9 @@ Comprehensive 14-dimension test harness in `tests/verify_edge_cases.rs`:
 - Stream cut vs permanent deny and unblock recovery
 - Dynamic hardware sensor probing, dual-layer USB discovery & POSIX username resolution
 - Multi-sensor coexistence & zero-cascade wipeout across Camera, Mic, Location, and ScreenCast
+- Universal 'Ask Every Time' default for all new/unregistered applications
+
+---
+
+## 📄 License & Attribution
+Proprietary & Confidential. Copyright © 2026 Durbhasi Gurukulam Private Limited (DGPL). All rights reserved.
