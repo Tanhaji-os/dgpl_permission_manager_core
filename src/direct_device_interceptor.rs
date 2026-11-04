@@ -92,9 +92,20 @@ impl DeviceInotifyWatcher {
         }
     }
 
+    pub fn rearm_watches(&mut self) {
+        for wd in &self.watch_descriptors {
+            unsafe {
+                libc::inotify_rm_watch(self.inotify_fd, *wd);
+            }
+        }
+        self.watch_descriptors.clear();
+        self.register_watches();
+    }
+
     /// Blocks in kernel poll() until an inotify open event occurs or timeout expires.
-    /// Returns true if an IN_OPEN event was detected. Consumes 0.0% CPU when blocked.
-    pub fn poll_open_event(&self, timeout_ms: i32) -> bool {
+    /// Automatically detects device hotplug/creation (/dev/video* or /dev/snd/pcm*c) and re-arms watches.
+    /// Returns true if an IN_OPEN event or device creation was detected.
+    pub fn poll_open_event(&mut self, timeout_ms: i32) -> bool {
         let mut pfd = libc::pollfd {
             fd: self.inotify_fd,
             events: libc::POLLIN,
@@ -103,16 +114,39 @@ impl DeviceInotifyWatcher {
 
         let ret = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
         if ret > 0 && (pfd.revents & libc::POLLIN) != 0 {
-            // Drain the inotify event buffer
+            // Drain the inotify event buffer and check for directory hotplug
             let mut buf = [0u8; 4096];
-            while unsafe {
+            let mut saw_hotplug = false;
+            let mut saw_open = false;
+
+            let bytes_read = unsafe {
                 libc::read(
                     self.inotify_fd,
                     buf.as_mut_ptr() as *mut libc::c_void,
                     buf.len(),
                 )
-            } > 0 {}
-            true
+            };
+
+            if bytes_read > 0 {
+                let mut offset = 0;
+                while offset + std::mem::size_of::<libc::inotify_event>() <= bytes_read as usize {
+                    let event = unsafe { &*(buf.as_ptr().add(offset) as *const libc::inotify_event) };
+                    if (event.mask & (libc::IN_CREATE | libc::IN_DELETE)) != 0 {
+                        saw_hotplug = true;
+                    }
+                    if (event.mask & libc::IN_OPEN) != 0 {
+                        saw_open = true;
+                    }
+                    offset += std::mem::size_of::<libc::inotify_event>() + event.len as usize;
+                }
+            }
+
+            if saw_hotplug {
+                self.rearm_watches();
+                return true;
+            }
+
+            saw_open
         } else {
             false
         }

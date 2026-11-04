@@ -1,5 +1,25 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-04] — Dual-Layer USB Bus Hardware Probing, Driver Auto-Recovery & SQLite ON CONFLICT Cascade Fix
+- **Problems Solved**:
+  1. **Camera Sensor Disappearing ("No Cam / Disabled") on Kernel Unbind**:
+     - *Root Cause*: External power managers or test harnesses unbind the camera from the Linux kernel driver (`echo 1-3:1.0 > /sys/bus/usb/drivers/uvcvideo/unbind`), causing the kernel to immediately delete `/dev/video0` and `/dev/video1`. Single-layer V4L2 checks erroneously concluded the physical webcam was absent, disabling all GUI controls.
+     - *Resolution*: Implemented **Dual-Layer Hardware Probing** in `SensorHardwareController::probe_physical_usb_camera()`. Even if `/dev/video*` is deleted, it scans `/sys/bus/usb/devices/` for `bInterfaceClass == "0e"` (UVC) and USB product descriptors (discovering `HP Wide Vision HD Camera`). Decoupled physical hardware presence (`has_camera = true`) from ephemeral device node state.
+  2. **Driver Re-Bind Failure on Linux 6.17+**:
+     - *Root Cause*: Modern Linux kernels reject writing to `/sys/bus/usb/drivers/uvcvideo/bind` with `write error: No such device` without full driver reprobe.
+     - *Resolution*: Implemented self-healing auto-recovery in `set_camera_state(true)`. Automatically invokes `sudo -n modprobe uvcvideo` and executes dynamic settlement polling (polling `/dev/video*` every 50ms up to 2000ms max, returning immediately upon node appearance) before applying ACLs.
+  3. **SQLite `ON DELETE CASCADE` Cross-Sensor Permission Wipeout**:
+     - *Root Cause*: `db.rs` used `INSERT OR REPLACE INTO apps ...`. In SQLite, `REPLACE` is an alias for `DELETE AND INSERT`. The unique conflict on `app_id` triggered `ON DELETE CASCADE` on foreign key `permissions (app_id)`, instantly wiping out sibling sensor permissions (e.g. denying Camera deleted Microphone permission, forcing it to fall back to Ask).
+     - *Resolution*: Replaced all `INSERT OR REPLACE` queries with `INSERT ... ON CONFLICT(app_id) DO UPDATE SET` and `INSERT ... ON CONFLICT(app_id, sensor) DO UPDATE SET`. Updates in place cleanly with zero cascading child row deletions.
+  4. **Dynamic Inotify Watcher Hotplug Blind Spot**:
+     - *Root Cause*: `DeviceInotifyWatcher` registered watches on `/dev/video*` only at daemon startup. When camera nodes emerged dynamically after module reload, no `IN_OPEN` watches existed on the new nodes, allowing raw V4L2 opens (e.g. by Qrca) to bypass event detection.
+     - *Resolution*: Added `rearm_watches()` in `DeviceInotifyWatcher::poll_open_event()`. On detecting directory `IN_CREATE` or `IN_DELETE` on `/dev` or `/dev/snd`, automatically re-registers `IN_OPEN` watches on all newly emerged character device nodes.
+- **Architectural Enhancements**:
+  - Full 4-Sensor Parity: Added complete support for Microphone, Camera, Location, and ScreenCast across the entire permission lifecycle.
+  - Added Dimension 14 (`test_dim14_multi_sensor_coexistence_and_no_cascade_wipeout`) empirical test harness proving simultaneous coexistence of all 4 independent sensor permissions for an app without wipeouts.
+
+---
+
 ## [2026-11-04] — Zero-Hardcoding Eradication, Dynamic Hardware Sensor Probing & Profile Engine
 - **Problems Solved**:
   1. **Hardcoded User Fallbacks**:

@@ -55,13 +55,14 @@ The system enforces privacy and hardware access governance across two distinct e
 ## 🗄️ Storage Engine: SQLite in WAL Mode
 - **Database Path**: `~/.config/dgpl/permissions.db`
 - **Concurrency**: Write-Ahead Logging (`journal_mode=WAL`) enables concurrent non-blocking reads by the daemon, tray, GUI, and CLI status tools simultaneously while writes commit in sub-millisecond ACID transactions.
+- **In-Place Update Integrity**: Enforces `INSERT ... ON CONFLICT DO UPDATE SET` across `apps` and `permissions` tables, eliminating foreign-key `ON DELETE CASCADE` wipeouts between independent sibling sensors.
 - **Boot Lifecycle**: Binds session overrides to kernel `boot_id`, automatically invalidating session-scoped overrides across workstation reboots.
 - **Legacy Migration**: Zero-loss automatic migration from legacy `permissions.json` to SQLite on initial boot.
 
 ---
 
 ## 🧪 Empirical Multi-Vector Edge-Case Testing
-Comprehensive 12-dimension test harness in `tests/verify_edge_cases.rs`:
+Comprehensive 14-dimension test harness in `tests/verify_edge_cases.rs`:
 - Boundary & negative inputs
 - Idempotency invariants $f(f(x)) \equiv f(x)$
 - One-time token lifecycle & expiration bounds
@@ -74,3 +75,5 @@ Comprehensive 12-dimension test harness in `tests/verify_edge_cases.rs`:
 - ALSA capture node & V4L2 anti-bypass protection
 - SQLite WAL persistence and multi-thread concurrency
 - Stream cut vs permanent deny and unblock recovery
+- Dynamic hardware sensor probing, dual-layer USB discovery & POSIX username resolution
+- Multi-sensor coexistence & zero-cascade wipeout across Camera, Mic, Location, and ScreenCast

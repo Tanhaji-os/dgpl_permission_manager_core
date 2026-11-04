@@ -545,7 +545,11 @@ fn test_dim13_dynamic_hardware_sensor_probing_and_user_resolution() {
 
     // Invariants
     assert_eq!(hw.active_user, user);
-    assert_eq!(hw.has_camera, !hw.camera_devices.is_empty(), "has_camera must strictly match non-empty video devices");
+    assert_eq!(
+        hw.has_camera,
+        !hw.camera_devices.is_empty() || SensorHardwareController::probe_physical_usb_camera().is_some(),
+        "has_camera must strictly match either V4L2 video nodes or physical USB bus hardware presence"
+    );
     assert!(!hw.camera_model.is_empty(), "Camera model string must not be empty");
     assert!(!hw.mic_model.is_empty(), "Microphone model string must not be empty");
 
@@ -566,5 +570,48 @@ fn test_dim13_dynamic_hardware_sensor_probing_and_user_resolution() {
     // 5. Idempotency of probing f(f(x)) = f(x)
     let hw2 = SensorHardwareController::probe_sensor_hardware();
     assert_eq!(hw, hw2, "Probing hardware must be strictly idempotent");
+}
+
+#[test]
+fn test_dim14_multi_sensor_coexistence_and_no_cascade_wipeout() {
+    let tmp = NamedTempFile::new().unwrap();
+    let mut ledger = PermissionLedger::load_from_path(tmp.path());
+
+    let app = AppIdentity {
+        app_id: "com.brave.browser".to_string(),
+        display_name: "Brave Browser".to_string(),
+        binary_name: "brave".to_string(),
+        exe_path: "/usr/bin/brave".to_string(),
+        sha256: "testsha256".to_string(),
+        pid: 1234,
+        cmdline: "brave".to_string(),
+    };
+
+    // 1. Grant Camera: Denied
+    assert!(ledger.grant_permission(&app, SensorType::Camera, PermissionState::Denied).is_ok());
+
+    // 2. Grant Microphone: Denied
+    assert!(ledger.grant_permission(&app, SensorType::Microphone, PermissionState::Denied).is_ok());
+
+    // 3. Grant Location: WhileUsingApp
+    assert!(ledger.grant_permission(&app, SensorType::Location, PermissionState::WhileUsingApp).is_ok());
+
+    // 4. Grant ScreenCast: AllowAlways
+    assert!(ledger.grant_permission(&app, SensorType::ScreenCast, PermissionState::AllowAlways).is_ok());
+
+    // 5. Verify ALL 4 sensor permissions coexist simultaneously without ANY wipeouts
+    let apps = ledger.list_apps();
+    let brave = apps.get("com.brave.browser").expect("Brave Browser must exist in ledger");
+
+    assert_eq!(brave.permissions.get(&SensorType::Camera), Some(&PermissionState::Denied), "Camera must be Denied");
+    assert_eq!(brave.permissions.get(&SensorType::Microphone), Some(&PermissionState::Denied), "Microphone must be Denied");
+    assert_eq!(brave.permissions.get(&SensorType::Location), Some(&PermissionState::WhileUsingApp), "Location must be WhileUsingApp");
+    assert_eq!(brave.permissions.get(&SensorType::ScreenCast), Some(&PermissionState::AllowAlways), "ScreenCast must be AllowAlways");
+
+    // 6. Verify evaluate_access for each independently
+    assert_eq!(ledger.evaluate_access(&app, SensorType::Camera), AccessDecision::Denied { reason: "Explicitly denied in permission ledger".to_string() });
+    assert_eq!(ledger.evaluate_access(&app, SensorType::Microphone), AccessDecision::Denied { reason: "Explicitly denied in permission ledger".to_string() });
+    assert_eq!(ledger.evaluate_access(&app, SensorType::Location), AccessDecision::Allowed);
+    assert_eq!(ledger.evaluate_access(&app, SensorType::ScreenCast), AccessDecision::Allowed);
 }
 

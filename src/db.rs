@@ -389,7 +389,12 @@ impl DatabaseManager {
         let now_ist = Local::now().format("%Y-%m-%d %H:%M:%S IST").to_string();
 
         conn.execute(
-            "INSERT OR REPLACE INTO apps (app_id, display_name, exe_path, sha256, updated_at_ist) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO apps (app_id, display_name, exe_path, sha256, updated_at_ist) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(app_id) DO UPDATE SET
+                display_name = CASE WHEN excluded.display_name != '' THEN excluded.display_name ELSE apps.display_name END,
+                exe_path = CASE WHEN excluded.exe_path != '' THEN excluded.exe_path ELSE apps.exe_path END,
+                sha256 = CASE WHEN excluded.sha256 != '' THEN excluded.sha256 ELSE apps.sha256 END,
+                updated_at_ist = excluded.updated_at_ist",
             params![key, app.display_name, app.exe_path, app.sha256, now_ist],
         )?;
 
@@ -404,7 +409,12 @@ impl DatabaseManager {
         };
 
         conn.execute(
-            "INSERT OR REPLACE INTO permissions (app_id, sensor, state_type, token, granted_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO permissions (app_id, sensor, state_type, token, granted_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(app_id, sensor) DO UPDATE SET
+                state_type = excluded.state_type,
+                token = excluded.token,
+                granted_at = excluded.granted_at,
+                expires_at = excluded.expires_at",
             params![key, sensor.as_str(), st_type, token, granted_at, expires_at],
         )?;
 

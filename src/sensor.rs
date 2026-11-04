@@ -22,7 +22,49 @@ impl SensorHardwareController {
 
     // --- Dynamic Hardware Probing ---
 
-    /// Probe authentic camera model name from V4L2 sysfs
+    /// Probe physical camera device directly from USB bus and sysfs descriptors,
+    /// even if the kernel driver (uvcvideo) is currently unbound or sleeping.
+    pub fn probe_physical_usb_camera() -> Option<String> {
+        let usb_dir = Path::new("/sys/bus/usb/devices");
+        if let Ok(entries) = fs::read_dir(usb_dir) {
+            for entry in entries.flatten() {
+                let dev_path = entry.path();
+                // Check if any interface has bInterfaceClass == "0e" (Video / UVC)
+                let mut has_video_iface = false;
+                if let Ok(sub_entries) = fs::read_dir(&dev_path) {
+                    for sub in sub_entries.flatten() {
+                        let iface_path = sub.path();
+                        if let Ok(class_str) = fs::read_to_string(iface_path.join("bInterfaceClass")) {
+                            if class_str.trim().eq_ignore_ascii_case("0e") {
+                                has_video_iface = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // Check product name
+                let product_name = fs::read_to_string(dev_path.join("product"))
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default();
+
+                let is_camera_product = product_name.to_lowercase().contains("camera")
+                    || product_name.to_lowercase().contains("webcam")
+                    || product_name.to_lowercase().contains("uvc");
+
+                if has_video_iface || is_camera_product {
+                    if !product_name.is_empty() {
+                        return Some(product_name);
+                    } else {
+                        return Some("USB Video Device (UVC)".to_string());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Probe authentic camera model name: checks V4L2 active nodes first, then falls back to physical USB bus
     pub fn probe_camera_model() -> String {
         let v4l_dir = Path::new("/sys/class/video4linux");
         if let Ok(entries) = fs::read_dir(v4l_dir) {
@@ -36,6 +78,12 @@ impl SensorHardwareController {
                 }
             }
         }
+
+        // Layer 2: Check physical USB hardware bus directly
+        if let Some(usb_cam) = Self::probe_physical_usb_camera() {
+            return usb_cam;
+        }
+
         let devices = Self::discover_video_devices();
         if !devices.is_empty() {
             "V4L2 Video Capture Device".to_string()
@@ -143,7 +191,8 @@ impl SensorHardwareController {
     /// Comprehensive empirical hardware sensor probe
     pub fn probe_sensor_hardware() -> SensorHardwareProfile {
         let video_devices = Self::discover_video_devices();
-        let has_camera = !video_devices.is_empty();
+        let physical_usb_camera = Self::probe_physical_usb_camera();
+        let has_camera = !video_devices.is_empty() || physical_usb_camera.is_some();
         let camera_model = Self::probe_camera_model();
 
         let mic_devices = Self::discover_alsa_capture_devices();
@@ -184,7 +233,33 @@ impl SensorHardwareController {
     // --- Camera Control ---
 
     pub fn set_camera_state(enabled: bool) -> Result<(), String> {
-        let video_nodes = Self::discover_video_devices();
+        let mut video_nodes = Self::discover_video_devices();
+
+        if enabled && video_nodes.is_empty() && Self::probe_physical_usb_camera().is_some() {
+            // Physical camera exists on bus, but driver nodes are uninstantiated/unbound!
+            // Recover driver via modprobe -r uvcvideo && modprobe uvcvideo
+            let _ = Command::new("sudo")
+                .args(["-n", "modprobe", "-r", "uvcvideo"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            let _ = Command::new("sudo")
+                .args(["-n", "modprobe", "uvcvideo"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+
+            // Wait for udev to instantiate /dev/video* with dynamic settlement polling (up to 2000ms max)
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_millis(2000) {
+                video_nodes = Self::discover_video_devices();
+                if !video_nodes.is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+
         if video_nodes.is_empty() {
             return Ok(()); // 0 cameras installed: graceful no-op without running setfacl
         }
