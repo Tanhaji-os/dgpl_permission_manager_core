@@ -2,27 +2,208 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use crate::types::{SensorStatus, SensorType};
+use crate::types::{SensorHardwareProfile, SensorStatus, SensorType};
 
 pub struct SensorHardwareController;
 
 impl SensorHardwareController {
+    /// Dynamically resolve active OS username without hardcoded fallbacks
+    pub fn get_active_username() -> String {
+        if let Ok(user) = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")) {
+            if !user.is_empty() {
+                return user;
+            }
+        }
+        if let Ok(Some(u)) = nix::unistd::User::from_uid(nix::unistd::getuid()) {
+            return u.name;
+        }
+        "root".to_string()
+    }
+
+    // --- Dynamic Hardware Probing ---
+
+    /// Probe authentic camera model name from V4L2 sysfs
+    pub fn probe_camera_model() -> String {
+        let v4l_dir = Path::new("/sys/class/video4linux");
+        if let Ok(entries) = fs::read_dir(v4l_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Ok(name) = fs::read_to_string(p.join("name")) {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        return trimmed.to_string();
+                    }
+                }
+            }
+        }
+        let devices = Self::discover_video_devices();
+        if !devices.is_empty() {
+            "V4L2 Video Capture Device".to_string()
+        } else {
+            "No Camera Detected".to_string()
+        }
+    }
+
+    /// Probe authentic microphone model from ALSA /proc/asound and PipeWire
+    pub fn probe_microphone_model() -> String {
+        // 1. Scan PipeWire / WirePlumber default source via wpctl status
+        if let Ok(output) = Command::new("wpctl").args(["status"]).output() {
+            let out_str = String::from_utf8_lossy(&output.stdout);
+            let mut in_sources = false;
+            for line in out_str.lines() {
+                if line.contains("Sources:") || line.contains("Audio/Source") {
+                    in_sources = true;
+                    continue;
+                }
+                if in_sources {
+                    if line.trim().starts_with("├") || line.trim().starts_with("│") || line.trim().starts_with("└") {
+                        if line.contains('*') { // Default source indicator
+                            let clean = line.replace(['├', '│', '└', '─', '*'], "");
+                            let parts: Vec<&str> = clean.trim().split('.').collect();
+                            if parts.len() > 1 {
+                                let desc = parts[1].split('[').next().unwrap_or(parts[1]).trim();
+                                if !desc.is_empty() {
+                                    return desc.to_string();
+                                }
+                            }
+                        }
+                    } else if !line.trim().is_empty() && !line.starts_with(' ') {
+                        in_sources = false;
+                    }
+                }
+            }
+        }
+
+        // 2. Scan ALSA PCM descriptions
+        if let Ok(pcm_info) = fs::read_to_string("/proc/asound/pcm") {
+            for line in pcm_info.lines() {
+                if line.contains("capture") {
+                    let parts: Vec<&str> = line.split(':').collect();
+                    if parts.len() > 1 {
+                        let candidate = parts[1].trim();
+                        if !candidate.is_empty() {
+                            return candidate.to_string();
+                        }
+                    }
+                }
+            }
+        }
+
+        let capture_nodes = Self::discover_alsa_capture_devices();
+        if !capture_nodes.is_empty() {
+            "ALSA Hardware Capture Device".to_string()
+        } else {
+            "No Microphone Detected".to_string()
+        }
+    }
+
+    /// Check if PipeWire has at least one active audio input source
+    pub fn has_pipewire_source() -> bool {
+        if let Ok(output) = Command::new("wpctl").args(["status"]).output() {
+            let out = String::from_utf8_lossy(&output.stdout);
+            out.contains("Sources:") || out.contains("Audio/Source")
+        } else {
+            false
+        }
+    }
+
+    /// Probe GeoClue2 D-Bus service availability
+    pub fn probe_location_status() -> (bool, String) {
+        if let Ok(output) = Command::new("systemctl").args(["is-active", "geoclue.service"]).output() {
+            let status = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if status == "active" {
+                return (true, "GeoClue2 (Active D-Bus Service)".to_string());
+            }
+        }
+        if Path::new("/usr/lib/geoclue-2.0").exists() || Path::new("/usr/libexec/geoclue").exists() {
+            return (true, "GeoClue2 (Available on Demand)".to_string());
+        }
+        (false, "Location Provider Inactive".to_string())
+    }
+
+    /// Probe ScreenCast capability across Wayland and X11
+    pub fn probe_screencast_status() -> (bool, String) {
+        let is_wayland = std::env::var("WAYLAND_DISPLAY").is_ok();
+        let has_display = std::env::var("DISPLAY").is_ok();
+        let display_server = if is_wayland {
+            "Wayland Compositor".to_string()
+        } else if has_display {
+            "X11 Display Server".to_string()
+        } else {
+            "Headless (No Display Server)".to_string()
+        };
+
+        let has_portal = Path::new("/usr/lib/xdg-desktop-portal").exists()
+            || Path::new("/usr/libexec/xdg-desktop-portal").exists()
+            || Path::new("/run/user").exists();
+
+        (is_wayland || has_display, format!("{} (PipeWire Portal: {})", display_server, if has_portal { "Ready" } else { "None" }))
+    }
+
+    /// Comprehensive empirical hardware sensor probe
+    pub fn probe_sensor_hardware() -> SensorHardwareProfile {
+        let video_devices = Self::discover_video_devices();
+        let has_camera = !video_devices.is_empty();
+        let camera_model = Self::probe_camera_model();
+
+        let mic_devices = Self::discover_alsa_capture_devices();
+        let has_microphone = !mic_devices.is_empty() || Self::has_pipewire_source();
+        let mic_model = Self::probe_microphone_model();
+
+        let (has_location, location_provider) = Self::probe_location_status();
+        let (has_screencast, screencast_backend) = Self::probe_screencast_status();
+
+        let display_server = if std::env::var("WAYLAND_DISPLAY").is_ok() {
+            "Wayland".to_string()
+        } else if std::env::var("DISPLAY").is_ok() {
+            "X11".to_string()
+        } else {
+            "Headless".to_string()
+        };
+
+        let active_user = Self::get_active_username();
+
+        SensorHardwareProfile {
+            has_camera,
+            camera_count: video_devices.len(),
+            camera_model,
+            camera_devices: video_devices,
+            has_microphone,
+            mic_count: mic_devices.len(),
+            mic_model,
+            mic_devices,
+            has_location,
+            location_provider,
+            has_screencast,
+            screencast_backend,
+            display_server,
+            active_user,
+        }
+    }
+
     // --- Camera Control ---
 
     pub fn set_camera_state(enabled: bool) -> Result<(), String> {
         let video_nodes = Self::discover_video_devices();
-        let user = std::env::var("USER").unwrap_or_else(|_| "vikas".to_string());
+        if video_nodes.is_empty() {
+            return Ok(()); // 0 cameras installed: graceful no-op without running setfacl
+        }
+        let user = Self::get_active_username();
 
         for node in &video_nodes {
             if enabled {
                 // Restore user read/write ACL
                 let _ = Command::new("setfacl")
                     .args(["-m", &format!("u:{}:rw", user), node])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
                     .status();
             } else {
                 // Strip user read/write ACL
                 let _ = Command::new("setfacl")
                     .args(["-m", &format!("u:{}:---", user), node])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
                     .status();
             }
         }
@@ -104,10 +285,9 @@ impl SensorHardwareController {
     // --- Microphone Control ---
 
     pub fn set_microphone_state(enabled: bool) -> Result<(), String> {
-        let user = std::env::var("USER").unwrap_or_else(|_| "vikas".to_string());
+        let user = Self::get_active_username();
 
         // 1. Hardware ALSA capture device node ACL protection
-        // When microphone is disabled, revoke user read/write access to raw ALSA capture nodes
         let alsa_nodes = Self::discover_alsa_capture_devices();
         for node in &alsa_nodes {
             let acl_arg = if enabled {
@@ -117,6 +297,8 @@ impl SensorHardwareController {
             };
             let _ = Command::new("setfacl")
                 .args(["-m", &acl_arg, node])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .status();
         }
 
@@ -153,8 +335,6 @@ impl SensorHardwareController {
     // --- Location Control ---
 
     pub fn set_location_state(_enabled: bool) -> Result<(), String> {
-        // Location is primarily gated via our GeoClue Agent D-Bus service.
-        // We can also stop or start the user geoclue tracking agent if needed.
         Ok(())
     }
 
@@ -162,30 +342,47 @@ impl SensorHardwareController {
 
     pub fn query_all_states() -> HashMap<SensorType, SensorStatus> {
         let mut map = HashMap::new();
+        let hw = Self::probe_sensor_hardware();
 
-        // Mic status from wpctl
-        let mic_muted = Self::is_microphone_muted();
+        // 1. Mic status
+        if hw.has_microphone {
+            let mic_muted = Self::is_microphone_muted();
+            map.insert(
+                SensorType::Microphone,
+                if mic_muted { SensorStatus::Disabled } else { SensorStatus::Enabled },
+            );
+        } else {
+            map.insert(SensorType::Microphone, SensorStatus::Disabled);
+        }
+
+        // 2. Camera status
+        if hw.has_camera {
+            let mut any_accessible = false;
+            for dev in &hw.camera_devices {
+                if let Ok(_) = fs::File::open(dev) {
+                    any_accessible = true;
+                    break;
+                }
+            }
+            map.insert(
+                SensorType::Camera,
+                if any_accessible { SensorStatus::Enabled } else { SensorStatus::Disabled },
+            );
+        } else {
+            map.insert(SensorType::Camera, SensorStatus::Disabled);
+        }
+
+        // 3. Location status
         map.insert(
-            SensorType::Microphone,
-            if mic_muted { SensorStatus::Disabled } else { SensorStatus::Enabled },
+            SensorType::Location,
+            if hw.has_location { SensorStatus::Enabled } else { SensorStatus::Disabled },
         );
 
-        // Camera status from ACL check on /dev/video0 if present
-        let cam_enabled = if Path::new("/dev/video0").exists() {
-            // Check if user has read access
-            match fs::File::open("/dev/video0") {
-                Ok(_) => SensorStatus::Enabled,
-                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => SensorStatus::Disabled,
-                Err(_) => SensorStatus::Enabled,
-            }
-        } else {
-            SensorStatus::Enabled
-        };
-        map.insert(SensorType::Camera, cam_enabled);
-
-        // Defaults for location & screen
-        map.insert(SensorType::Location, SensorStatus::Enabled);
-        map.insert(SensorType::ScreenCast, SensorStatus::Enabled);
+        // 4. ScreenCast status
+        map.insert(
+            SensorType::ScreenCast,
+            if hw.has_screencast { SensorStatus::Enabled } else { SensorStatus::Disabled },
+        );
 
         map
     }

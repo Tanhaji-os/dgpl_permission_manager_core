@@ -37,6 +37,11 @@ impl PermissionEngine {
         Self { ledger, lifecycle, active_streams }
     }
 
+    /// Empirically probe physical privacy sensor hardware across the host
+    pub fn probe_sensor_hardware(&self) -> SensorHardwareProfile {
+        SensorHardwareController::probe_sensor_hardware()
+    }
+
     pub fn evaluate_request(&self, pid: u32, sensor: SensorType) -> AccessDecision {
         let app = AppIdentity::from_pid(pid);
         let mut ledger = self.ledger.lock().unwrap();

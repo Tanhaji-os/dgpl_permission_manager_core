@@ -502,3 +502,42 @@ pub struct ActiveStreamInfo {
     pub media_class: String,
     pub started_at_ist: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SensorHardwareProfile {
+    pub has_camera: bool,
+    pub camera_count: usize,
+    pub camera_model: String,
+    pub camera_devices: Vec<String>,
+    pub has_microphone: bool,
+    pub mic_count: usize,
+    pub mic_model: String,
+    pub mic_devices: Vec<String>,
+    pub has_location: bool,
+    pub location_provider: String,
+    pub has_screencast: bool,
+    pub screencast_backend: String,
+    pub display_server: String,
+    pub active_user: String,
+}
+
+impl Default for SensorHardwareProfile {
+    fn default() -> Self {
+        Self {
+            has_camera: false,
+            camera_count: 0,
+            camera_model: "No Camera Detected".to_string(),
+            camera_devices: Vec::new(),
+            has_microphone: false,
+            mic_count: 0,
+            mic_model: "No Microphone Detected".to_string(),
+            mic_devices: Vec::new(),
+            has_location: false,
+            location_provider: "None".to_string(),
+            has_screencast: false,
+            screencast_backend: "None".to_string(),
+            display_server: "Unknown".to_string(),
+            active_user: "root".to_string(),
+        }
+    }
+}

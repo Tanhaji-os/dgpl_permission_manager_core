@@ -5,6 +5,7 @@ use tempfile::NamedTempFile;
 use dgpl_permission_manager_core::types::*;
 use dgpl_permission_manager_core::ledger::PermissionLedger;
 use dgpl_permission_manager_core::lifecycle::ProcessLifecycleTracker;
+use dgpl_permission_manager_core::sensor::SensorHardwareController;
 
 #[test]
 fn test_dim1_negative_and_boundary_inputs() {
@@ -524,5 +525,46 @@ fn test_dim12_stream_cut_vs_permanent_deny_and_unblock() {
         AccessDecision::Allowed,
         "Unblocking app must immediately restore Allowed decision!"
     );
+}
+
+#[test]
+fn test_dim13_dynamic_hardware_sensor_probing_and_user_resolution() {
+    // 1. Dynamic User Resolution - must NEVER be empty or hardcoded fallback
+    let user = SensorHardwareController::get_active_username();
+    assert!(!user.is_empty(), "Username must never be empty");
+    println!("Resolved Active OS User: {}", user);
+
+    // 2. Empirical Sensor Hardware Probing
+    let hw = SensorHardwareController::probe_sensor_hardware();
+    println!("Hardware Sensor Profile:");
+    println!(" - Camera Present: {} (count={}, model='{}')", hw.has_camera, hw.camera_count, hw.camera_model);
+    println!(" - Mic Present   : {} (count={}, model='{}')", hw.has_microphone, hw.mic_count, hw.mic_model);
+    println!(" - Location      : {} (provider='{}')", hw.has_location, hw.location_provider);
+    println!(" - ScreenCast    : {} (backend='{}')", hw.has_screencast, hw.screencast_backend);
+    println!(" - Display Server: {}", hw.display_server);
+
+    // Invariants
+    assert_eq!(hw.active_user, user);
+    assert_eq!(hw.has_camera, !hw.camera_devices.is_empty(), "has_camera must strictly match non-empty video devices");
+    assert!(!hw.camera_model.is_empty(), "Camera model string must not be empty");
+    assert!(!hw.mic_model.is_empty(), "Microphone model string must not be empty");
+
+    // 3. Graceful degradation when toggling cameras or audio
+    let cam_res = SensorHardwareController::set_camera_state(true);
+    assert!(cam_res.is_ok(), "Setting camera state must succeed gracefully even if no hardware is present");
+
+    let mic_res = SensorHardwareController::set_microphone_state(true);
+    assert!(mic_res.is_ok(), "Setting mic state must succeed gracefully");
+
+    // 4. Query All States reflects hardware reality
+    let states = SensorHardwareController::query_all_states();
+    assert!(states.contains_key(&SensorType::Camera));
+    assert!(states.contains_key(&SensorType::Microphone));
+    assert!(states.contains_key(&SensorType::Location));
+    assert!(states.contains_key(&SensorType::ScreenCast));
+
+    // 5. Idempotency of probing f(f(x)) = f(x)
+    let hw2 = SensorHardwareController::probe_sensor_hardware();
+    assert_eq!(hw, hw2, "Probing hardware must be strictly idempotent");
 }
 

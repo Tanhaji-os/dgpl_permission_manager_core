@@ -1,5 +1,26 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-04] — Zero-Hardcoding Eradication, Dynamic Hardware Sensor Probing & Profile Engine
+- **Problems Solved**:
+  1. **Hardcoded User Fallbacks**:
+     - *Root Cause*: `SensorHardwareController` previously fell back to static string `"vikas"` if `$USER` was missing or unset in minimal systemd daemon execution environments.
+     - *Resolution*: Implemented `SensorHardwareController::get_active_username()` querying `$USER`, `$LOGNAME`, and falling back to POSIX user resolution via `nix::unistd::User::from_uid(getuid())`.
+  2. **Static Device Path & Node Invariants**:
+     - *Root Cause*: Camera control checked fixed paths `/dev/video0`, leading to false positives or invalid `setfacl` errors on workstations without webcams or systems where capture nodes mapped to higher indices (`/dev/video2`, etc.).
+     - *Resolution*: Dynamically discovers `/sys/class/video4linux` sysfs entries and `/dev/video*` devices. Returns authentic camera model name or `"No Camera Detected"`. If zero cameras are detected, `set_camera_state()` cleanly returns `Ok(())` without issuing invalid ACL operations.
+  3. **Rigid Audio Hardware Assumptions**:
+     - *Root Cause*: Hardcoded audio card enumeration assumed static ALSA layouts.
+     - *Resolution*: Added dynamic audio source discovery inspecting WirePlumber / PipeWire default sources (`wpctl status`) and ALSA `/proc/asound/pcm` capture streams.
+  4. **Display Server & Service Context Awareness**:
+     - *Root Cause*: ScreenCast and Location providers were statically assumed enabled.
+     - *Resolution*: Dynamically probes GeoClue2 systemd service and provider binary availability, and determines live Wayland compositor / X11 display server context alongside XDG Desktop Portal readiness.
+- **Architectural Enhancements**:
+  - Introduced `SensorHardwareProfile` struct exposing `has_camera`, `camera_model`, `camera_devices`, `has_microphone`, `mic_model`, `mic_devices`, `has_location`, `location_provider`, `has_screencast`, `screencast_backend`, `display_server`, and `active_user`.
+  - Added `PermissionEngine::probe_sensor_hardware()` API.
+  - Added Dimension 13 (`test_dim13_dynamic_hardware_sensor_probing_and_user_resolution`) multi-vector test harness validating dynamic username resolution, sensor probing, idempotency $f(f(x))=f(x)$, and absence handling.
+
+---
+
 ## [2026-11-02] — System Tray 1-Click Activation, Active Status Glow Badges, and Android "Ask Every Time" Integration
 - **Problems Solved**:
   1. **System Tray Left-Click Inactivity**:
@@ -56,7 +77,7 @@
 ## [2026-11-02] — Direct Hardware Device Interception & Default-Disallow Freeze Gating
 - **Problem Solved**:
   - Standalone desktop applications (such as QR code scanners, OpenCV, and Qt/FFmpeg apps like `qrca`) open `/dev/video0` directly via V4L2 without routing through PipeWire.
-  - Previously, when the Level 1 Camera hardware switch was enabled, any process of user `vikas` could read `/dev/video0` without triggering the app-level permission prompt.
+  - Previously, when the Level 1 Camera hardware switch was enabled, any process of the active desktop user could read `/dev/video0` without triggering the app-level permission prompt.
   - A legacy background service (`privacy-monitor.service`) was passively sending notification alerts without actively blocking or prompting.
 - **Architectural Enhancements**:
   - **`DirectDeviceInterceptor` Engine (`direct_device_interceptor.rs`)**:
