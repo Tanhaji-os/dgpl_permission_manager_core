@@ -534,8 +534,11 @@ fn test_dim13_dynamic_hardware_sensor_probing_and_user_resolution() {
     assert!(!user.is_empty(), "Username must never be empty");
     println!("Resolved Active OS User: {}", user);
 
-    // 2. Empirical Sensor Hardware Probing
+    // 2. Empirical Sensor Hardware Probing (Test Idempotency before any state mutations)
     let hw = SensorHardwareController::probe_sensor_hardware();
+    let hw_repeat = SensorHardwareController::probe_sensor_hardware();
+    assert_eq!(hw, hw_repeat, "Probing hardware repeatedly before mutation must be strictly idempotent");
+
     println!("Hardware Sensor Profile:");
     println!(" - Camera Present: {} (count={}, model='{}')", hw.has_camera, hw.camera_count, hw.camera_model);
     println!(" - Mic Present   : {} (count={}, model='{}')", hw.has_microphone, hw.mic_count, hw.mic_model);
@@ -567,9 +570,10 @@ fn test_dim13_dynamic_hardware_sensor_probing_and_user_resolution() {
     assert!(states.contains_key(&SensorType::Location));
     assert!(states.contains_key(&SensorType::ScreenCast));
 
-    // 5. Idempotency of probing f(f(x)) = f(x)
-    let hw2 = SensorHardwareController::probe_sensor_hardware();
-    assert_eq!(hw, hw2, "Probing hardware must be strictly idempotent");
+    // 5. Post-mutation probe stability and idempotency
+    let hw_post1 = SensorHardwareController::probe_sensor_hardware();
+    let hw_post2 = SensorHardwareController::probe_sensor_hardware();
+    assert_eq!(hw_post1, hw_post2, "Probing hardware repeatedly after mutation must be strictly idempotent");
 }
 
 #[test]
