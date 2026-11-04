@@ -107,6 +107,11 @@ impl PermissionEngine {
         ledger.revoke_permission(query, sensor)
     }
 
+    pub fn get_permission(&self, app_id: &str, sensor: SensorType) -> PermissionState {
+        let ledger = self.ledger.lock().unwrap();
+        ledger.get_permission(app_id, sensor)
+    }
+
     pub fn set_sensor_hardware(&self, sensor: SensorType, status: SensorStatus) -> Result<(), String> {
         let enabled = status.is_enabled();
 

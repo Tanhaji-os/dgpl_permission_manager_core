@@ -617,5 +617,24 @@ fn test_dim14_multi_sensor_coexistence_and_no_cascade_wipeout() {
     assert_eq!(ledger.evaluate_access(&app, SensorType::Microphone), AccessDecision::Denied { reason: "Explicitly denied in permission ledger".to_string() });
     assert_eq!(ledger.evaluate_access(&app, SensorType::Location), AccessDecision::Allowed);
     assert_eq!(ledger.evaluate_access(&app, SensorType::ScreenCast), AccessDecision::Allowed);
+
+    // 7. Verify brand new unconfigured app defaults to AskEveryTime across all 4 sensors
+    let new_app = AppIdentity {
+        app_id: "org.kde.qrca.wifi".to_string(),
+        display_name: "Qrca".to_string(),
+        binary_name: "qrca".to_string(),
+        exe_path: "/usr/bin/qrca".to_string(),
+        sha256: "testsha".to_string(),
+        pid: 5678,
+        cmdline: "qrca".to_string(),
+    };
+    assert_eq!(ledger.get_permission(&new_app.app_id, SensorType::Camera), PermissionState::AskEveryTime);
+    assert_eq!(ledger.get_permission(&new_app.app_id, SensorType::Microphone), PermissionState::AskEveryTime);
+    assert_eq!(ledger.get_permission(&new_app.app_id, SensorType::Location), PermissionState::AskEveryTime);
+    assert_eq!(ledger.get_permission(&new_app.app_id, SensorType::ScreenCast), PermissionState::AskEveryTime);
+
+    // 8. Revoking a permission resets it to default AskEveryTime
+    assert!(ledger.revoke_permission(&app.app_id, SensorType::ScreenCast).is_ok());
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::ScreenCast), PermissionState::AskEveryTime);
 }
 

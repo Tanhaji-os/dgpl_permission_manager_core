@@ -82,6 +82,10 @@ impl PermissionLedger {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
     }
 
+    pub fn get_permission(&self, app_id: &str, sensor: SensorType) -> PermissionState {
+        self.db.get_permission(app_id, sensor)
+    }
+
     pub fn revoke_one_time_token(&mut self, token: &str) -> bool {
         self.db.revoke_one_time_token(token).unwrap_or(false)
     }

@@ -451,6 +451,35 @@ impl DatabaseManager {
         }
     }
 
+    /// Retrieve effective permission state for an application and sensor.
+    /// Invariant: Any unconfigured or new application strictly defaults to `PermissionState::AskEveryTime`.
+    pub fn get_permission(&self, app_id: &str, sensor: SensorType) -> PermissionState {
+        let conn = match self.open_connection() {
+            Ok(c) => c,
+            Err(_) => return PermissionState::AskEveryTime,
+        };
+        let key = app_id.to_lowercase();
+        let perm_row: SqlResult<(String, Option<String>, Option<i64>, Option<i64>)> = conn.query_row(
+            "SELECT state_type, token, granted_at, expires_at FROM permissions WHERE app_id = ?1 AND sensor = ?2",
+            params![key, sensor.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        );
+        match perm_row {
+            Ok((st_type, token, granted_at, expires_at)) => match st_type.as_str() {
+                "AllowAlways" => PermissionState::AllowAlways,
+                "WhileUsingApp" => PermissionState::WhileUsingApp,
+                "OneTime" => PermissionState::OneTime {
+                    token: token.unwrap_or_default(),
+                    granted_at: granted_at.unwrap_or(0),
+                    expires_at: expires_at.unwrap_or(0),
+                },
+                "Denied" => PermissionState::Denied,
+                _ => PermissionState::AskEveryTime,
+            },
+            Err(_) => PermissionState::AskEveryTime, // Default for all new / unconfigured
+        }
+    }
+
     pub fn revoke_one_time_token(&self, token: &str) -> SqlResult<bool> {
         let conn = self.open_connection()?;
         let changes = conn.execute(

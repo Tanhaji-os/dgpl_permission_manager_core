@@ -168,6 +168,17 @@
 
 ---
 
+## [2026-11-04] — Universal 'Ask Every Time' Default for All New Apps & Sensors
+- **Problem Solved**:
+  - Previously, newly registered applications or unconfigured sensors returned `None`, leaving the permission state visually unrepresented until explicitly toggled.
+- **Architectural Enhancements**:
+  - Enforced universal invariant: Any unconfigured `(app_id, sensor)` pair strictly defaults to `PermissionState::AskEveryTime`.
+  - Added public `get_permission(&self, app_id: &str, sensor: SensorType) -> PermissionState` API across `DatabaseManager`, `PermissionLedger`, and `PermissionEngine`.
+  - Added edge-case test in Dimension 14 verifying that unconfigured apps default to `AskEveryTime` across all 4 sensors (`Microphone`, `Camera`, `Location`, `ScreenCast`) and that permission revocations cleanly reset to `AskEveryTime`.
+  - 100% empirical test pass rate (14/14 tests passing).
+
+---
+
 ## [2026-11-02] — Canonical App ID Architecture & Anti-Spoofing Security Overhaul
 - **Problem Solved**:
   - Eliminated vulnerable name-based permission tracking (`app.binary_name` / `app_name`).
