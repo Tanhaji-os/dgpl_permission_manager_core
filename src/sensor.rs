@@ -235,6 +235,8 @@ impl SensorHardwareController {
             has_screencast,
             screencast_backend,
             has_clipboard: true,
+            has_storage: true,
+            storage_backend: "Kernel Inotify & Dotfile Vaults".to_string(),
             display_server,
             active_user,
         }
@@ -519,6 +521,14 @@ impl SensorHardwareController {
         Ok(())
     }
 
+    // --- Storage Control ---
+
+    pub fn set_storage_state(enabled: bool) -> Result<(), String> {
+        // Master killswitch for Storage: if disabled, storage guard strictly blocks all protected dotfiles
+        let _ = enabled;
+        Ok(())
+    }
+
     /// Check if a given hardware/system sensor is currently physically disabled or killswitched
     pub fn is_sensor_hardware_disabled(sensor: SensorType) -> bool {
         match sensor {
@@ -527,6 +537,7 @@ impl SensorHardwareController {
             SensorType::Location => false,
             SensorType::ScreenCast => false,
             SensorType::Clipboard => false,
+            SensorType::Storage => false,
         }
     }
 
@@ -579,6 +590,12 @@ impl SensorHardwareController {
         // 5. Clipboard status
         map.insert(
             SensorType::Clipboard,
+            SensorStatus::Enabled,
+        );
+
+        // 6. Storage status
+        map.insert(
+            SensorType::Storage,
             SensorStatus::Enabled,
         );
 

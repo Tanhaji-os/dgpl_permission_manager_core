@@ -997,3 +997,100 @@ fn test_dimension_20_clipboard_privacy_shield_and_auto_wipe() {
     assert!(ledger.grant_permission(&app, SensorType::Clipboard, PermissionState::Denied).is_ok());
     assert_eq!(ledger.get_permission(&app.app_id, SensorType::Clipboard), PermissionState::Denied);
 }
+
+#[test]
+fn test_dimension_21_scoped_storage_and_dotfile_defense() {
+    use std::path::Path;
+    use dgpl_permission_manager_core::types::{PermissionState, SensorStatus, SensorType};
+    use dgpl_permission_manager_core::storage_guard::{
+        categorize_path, expand_home_path, StorageGuard,
+    };
+    use dgpl_permission_manager_core::ledger::PermissionLedger;
+
+    // 1. Invariant & Properties: SensorType::Storage
+    let storage = SensorType::Storage;
+    assert_eq!(storage.as_str(), "storage");
+    assert_eq!(storage.icon(), "📁");
+    assert_eq!(format!("{}", storage), "Storage");
+    assert_eq!(SensorType::from_str_loose("storage"), Some(SensorType::Storage));
+    assert_eq!(SensorType::from_str_loose("store"), Some(SensorType::Storage));
+    assert_eq!(SensorType::from_str_loose("disk"), Some(SensorType::Storage));
+    assert_eq!(SensorType::from_str_loose("fs"), Some(SensorType::Storage));
+    assert_eq!(SensorType::from_str_loose("file"), Some(SensorType::Storage));
+    assert_eq!(SensorType::from_str_loose("STORAGE"), Some(SensorType::Storage));
+
+    // 2. Storage Vault Path Expansion & Categorization
+    let expanded = expand_home_path("~/.ssh/id_rsa");
+    assert!(!expanded.to_string_lossy().starts_with('~'), "Tilde must be expanded");
+
+    assert_eq!(categorize_path(Path::new("/home/test/.ssh/id_ed25519")), "SSH Credentials & Keys");
+    assert_eq!(categorize_path(Path::new("/home/test/.aws/credentials")), "AWS Cloud Credentials");
+    assert_eq!(categorize_path(Path::new("/home/test/.gnupg/secring.gpg")), "GPG Keyring & Private Keys");
+    assert_eq!(categorize_path(Path::new("/home/test/.config/gh/hosts.yml")), "GitHub Access Tokens");
+    assert_eq!(categorize_path(Path::new("/home/test/.bashrc")), "Shell Startup Scripts");
+    assert_eq!(categorize_path(Path::new("/home/test/.zshrc")), "Shell Startup Scripts");
+    assert_eq!(categorize_path(Path::new("/home/test/Documents/report.pdf")), "Sensitive Storage Vault");
+
+    // 3. Process Exemption Invariant
+    let trusted_app = dgpl_permission_manager_core::types::AppIdentity {
+        app_id: "org.gnu.bash".to_string(),
+        display_name: "GNU Bash".to_string(),
+        binary_name: "bash".to_string(),
+        exe_path: "/usr/bin/bash".to_string(),
+        ..Default::default()
+    };
+    assert!(StorageGuard::is_exempt_accessor(&trusted_app), "System shells must be exempt");
+
+    let untrusted_app = dgpl_permission_manager_core::types::AppIdentity {
+        app_id: "untrusted.miner".to_string(),
+        display_name: "Rogue Miner".to_string(),
+        binary_name: "miner".to_string(),
+        exe_path: "/tmp/miner".to_string(),
+        ..Default::default()
+    };
+    assert!(!StorageGuard::is_exempt_accessor(&untrusted_app), "Untrusted tmp binaries must NOT be exempt");
+
+    // 4. Permission Ledger Storage Settings & Protected Paths
+    let db_path = tempfile::NamedTempFile::new().unwrap().into_temp_path().to_path_buf();
+    let mut ledger = PermissionLedger::load_from_path(&db_path);
+
+    // Initial status
+    assert_eq!(ledger.get_sensor_status(SensorType::Storage), SensorStatus::Enabled);
+
+    // Verify default protected paths
+    let default_paths = ledger.get_protected_storage_paths();
+    assert!(default_paths.iter().any(|p| p.contains(".ssh")), "Default paths must contain .ssh");
+    assert!(default_paths.iter().any(|p| p.contains(".aws")), "Default paths must contain .aws");
+    assert!(default_paths.iter().any(|p| p.contains(".bashrc")), "Default paths must contain .bashrc");
+
+    // Add custom protected path
+    assert!(ledger.add_protected_storage_path("~/my_crypto_vault").is_ok());
+    let updated_paths = ledger.get_protected_storage_paths();
+    assert!(updated_paths.contains(&"~/my_crypto_vault".to_string()));
+
+    // Remove custom protected path
+    assert!(ledger.remove_protected_storage_path("~/my_crypto_vault").is_ok());
+    let pruned_paths = ledger.get_protected_storage_paths();
+    assert!(!pruned_paths.contains(&"~/my_crypto_vault".to_string()));
+
+    // Toggle hardware switch
+    assert!(ledger.set_sensor_status(SensorType::Storage, SensorStatus::Disabled).is_ok());
+    assert_eq!(ledger.get_sensor_status(SensorType::Storage), SensorStatus::Disabled);
+
+    // Per-app Storage Permissions
+    let app = dgpl_permission_manager_core::types::AppIdentity {
+        app_id: "com.electron.editor".to_string(),
+        display_name: "Electron Editor".to_string(),
+        binary_name: "editor".to_string(),
+        exe_path: "/usr/bin/editor".to_string(),
+        sha256: "editorhash".to_string(),
+        pid: 9999,
+        ..Default::default()
+    };
+
+    assert!(ledger.grant_permission(&app, SensorType::Storage, PermissionState::AllowAlways).is_ok());
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Storage), PermissionState::AllowAlways);
+
+    assert!(ledger.grant_permission(&app, SensorType::Storage, PermissionState::Denied).is_ok());
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Storage), PermissionState::Denied);
+}

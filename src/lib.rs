@@ -8,6 +8,7 @@ pub mod lifecycle;
 pub mod portal_sync;
 pub mod direct_device_interceptor;
 pub mod clipboard_guard;
+pub mod storage_guard;
 
 pub use types::*;
 pub use db::*;
@@ -19,6 +20,7 @@ pub use lifecycle::*;
 pub use portal_sync::*;
 pub use direct_device_interceptor::*;
 pub use clipboard_guard::*;
+pub use storage_guard::*;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -135,6 +137,7 @@ impl PermissionEngine {
             SensorType::Location => SensorHardwareController::set_location_state(enabled)?,
             SensorType::ScreenCast => SensorHardwareController::set_screencast_state(enabled)?,
             SensorType::Clipboard => SensorHardwareController::set_clipboard_state(enabled)?,
+            SensorType::Storage => SensorHardwareController::set_storage_state(enabled)?,
         }
 
         let mut ledger = self.ledger.lock().unwrap();
@@ -167,6 +170,7 @@ impl PermissionEngine {
             SensorType::Location => SensorHardwareController::set_location_state(enabled)?,
             SensorType::ScreenCast => SensorHardwareController::set_screencast_state(enabled)?,
             SensorType::Clipboard => SensorHardwareController::set_clipboard_state(enabled)?,
+            SensorType::Storage => SensorHardwareController::set_storage_state(enabled)?,
         }
 
         let mut ledger = self.ledger.lock().unwrap();
@@ -197,6 +201,26 @@ impl PermissionEngine {
     pub fn set_clipboard_auto_wipe_secs(&self, secs: u64) -> Result<(), String> {
         let mut ledger = self.ledger.lock().unwrap();
         ledger.set_clipboard_auto_wipe_secs(secs).map_err(|e| e.to_string())
+    }
+
+    pub fn get_protected_storage_paths(&self) -> Vec<String> {
+        let ledger = self.ledger.lock().unwrap();
+        ledger.get_protected_storage_paths()
+    }
+
+    pub fn set_protected_storage_paths(&self, paths: &[String]) -> Result<(), String> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.set_protected_storage_paths(paths).map_err(|e| e.to_string())
+    }
+
+    pub fn add_protected_storage_path(&self, path: &str) -> Result<(), String> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.add_protected_storage_path(path).map_err(|e| e.to_string())
+    }
+
+    pub fn remove_protected_storage_path(&self, path: &str) -> Result<(), String> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.remove_protected_storage_path(path).map_err(|e| e.to_string())
     }
 
     pub fn record_stream_start(&self, node_id: u32, pid: u32, sensor: SensorType, mode: &str) -> String {

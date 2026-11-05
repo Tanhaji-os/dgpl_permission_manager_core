@@ -135,7 +135,7 @@ impl DatabaseManager {
         )?;
 
         // Seed default hardware sensor switches
-        for s in &[SensorType::Camera, SensorType::Microphone, SensorType::Location, SensorType::ScreenCast, SensorType::Clipboard] {
+        for s in &[SensorType::Camera, SensorType::Microphone, SensorType::Location, SensorType::ScreenCast, SensorType::Clipboard, SensorType::Storage] {
             conn.execute(
                 "INSERT OR IGNORE INTO hardware_switches (sensor, status, session_override, boot_id) VALUES (?1, 'enabled', NULL, '')",
                 params![s.as_str()],
@@ -145,6 +145,12 @@ impl DatabaseManager {
         // Seed default clipboard auto-wipe timeout (default: 1800s = 30 minutes)
         let _ = conn.execute(
             "INSERT OR IGNORE INTO meta (key, value) VALUES ('clipboard_auto_wipe_secs', '1800')",
+            [],
+        );
+
+        // Seed default protected storage paths
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('storage_protected_paths', '~/.ssh,~/.aws,~/.gnupg,~/.config/gh,~/.bashrc,~/.zshrc')",
             [],
         );
 
@@ -924,5 +930,36 @@ impl DatabaseManager {
 
     pub fn set_clipboard_auto_wipe_secs(&self, secs: u64) -> SqlResult<()> {
         self.set_meta("clipboard_auto_wipe_secs", &secs.to_string())
+    }
+
+    pub fn get_protected_storage_paths(&self) -> Vec<String> {
+        self.get_meta("storage_protected_paths")
+            .unwrap_or_else(|| "~/.ssh,~/.aws,~/.gnupg,~/.config/gh,~/.bashrc,~/.zshrc".to_string())
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    pub fn set_protected_storage_paths(&self, paths: &[String]) -> SqlResult<()> {
+        let joined = paths.join(",");
+        self.set_meta("storage_protected_paths", &joined)
+    }
+
+    pub fn add_protected_storage_path(&self, path: &str) -> SqlResult<()> {
+        let mut paths = self.get_protected_storage_paths();
+        let trimmed = path.trim();
+        if !paths.iter().any(|p| p == trimmed) {
+            paths.push(trimmed.to_string());
+            self.set_protected_storage_paths(&paths)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_protected_storage_path(&self, path: &str) -> SqlResult<()> {
+        let mut paths = self.get_protected_storage_paths();
+        let trimmed = path.trim();
+        paths.retain(|p| p != trimmed);
+        self.set_protected_storage_paths(&paths)
     }
 }

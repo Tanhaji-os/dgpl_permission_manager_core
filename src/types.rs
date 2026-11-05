@@ -38,6 +38,7 @@ pub enum SensorType {
     Location,
     ScreenCast,
     Clipboard,
+    Storage,
 }
 
 impl fmt::Display for SensorType {
@@ -48,6 +49,7 @@ impl fmt::Display for SensorType {
             SensorType::Location => write!(f, "Location"),
             SensorType::ScreenCast => write!(f, "ScreenCast"),
             SensorType::Clipboard => write!(f, "Clipboard"),
+            SensorType::Storage => write!(f, "Storage"),
         }
     }
 }
@@ -60,6 +62,7 @@ impl SensorType {
             SensorType::Location => "location",
             SensorType::ScreenCast => "screencast",
             SensorType::Clipboard => "clipboard",
+            SensorType::Storage => "storage",
         }
     }
 
@@ -74,6 +77,7 @@ impl SensorType {
             SensorType::Location => "📍",
             SensorType::ScreenCast => "🖥️",
             SensorType::Clipboard => "📋",
+            SensorType::Storage => "📁",
         }
     }
 
@@ -84,6 +88,7 @@ impl SensorType {
             "location" | "geo" | "gps" => Some(SensorType::Location),
             "screencast" | "screen" | "capture" => Some(SensorType::ScreenCast),
             "clipboard" | "clip" => Some(SensorType::Clipboard),
+            "storage" | "store" | "disk" | "fs" | "file" => Some(SensorType::Storage),
             _ => None,
         }
     }
@@ -572,6 +577,8 @@ pub struct SensorHardwareProfile {
     pub has_screencast: bool,
     pub screencast_backend: String,
     pub has_clipboard: bool,
+    pub has_storage: bool,
+    pub storage_backend: String,
     pub display_server: String,
     pub active_user: String,
 }
@@ -592,6 +599,8 @@ impl Default for SensorHardwareProfile {
             has_screencast: false,
             screencast_backend: "None".to_string(),
             has_clipboard: true,
+            has_storage: true,
+            storage_backend: "Kernel Inotify & Dotfile Vaults".to_string(),
             display_server: "Unknown".to_string(),
             active_user: "root".to_string(),
         }

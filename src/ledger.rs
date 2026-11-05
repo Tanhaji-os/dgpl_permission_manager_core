@@ -69,6 +69,28 @@ impl PermissionLedger {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
     }
 
+    pub fn get_protected_storage_paths(&self) -> Vec<String> {
+        self.db.get_protected_storage_paths()
+    }
+
+    pub fn set_protected_storage_paths(&mut self, paths: &[String]) -> Result<(), std::io::Error> {
+        self.db
+            .set_protected_storage_paths(paths)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+
+    pub fn add_protected_storage_path(&mut self, path: &str) -> Result<(), std::io::Error> {
+        self.db
+            .add_protected_storage_path(path)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+
+    pub fn remove_protected_storage_path(&mut self, path: &str) -> Result<(), std::io::Error> {
+        self.db
+            .remove_protected_storage_path(path)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+
     // --- Level 2: App Level Operations ---
 
     pub fn evaluate_access(&mut self, app: &AppIdentity, sensor: SensorType) -> AccessDecision {
