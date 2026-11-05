@@ -47,6 +47,7 @@ fn test_dim2_idempotency_invariants() {
         pid: 1234,
         cmdline: "test-app".to_string(),
         display_name: "Test App".to_string(),
+        ..Default::default()
     };
 
     // Idempotent grant
@@ -84,6 +85,7 @@ fn test_dim3_one_time_token_lifecycle_and_expiration() {
         pid: my_pid,
         cmdline: "self-test".to_string(),
         display_name: "Self Test".to_string(),
+        ..Default::default()
     };
 
     let now = chrono::Local::now().timestamp();
@@ -135,6 +137,7 @@ fn test_dim4_level1_and_level2_evaluation_hierarchy() {
         pid: 4000,
         cmdline: "brave".to_string(),
         display_name: "Brave Browser".to_string(),
+        ..Default::default()
     };
 
     // Case A: Level 1 Sensor Disabled -> NeedsSensorEnablePrompt
@@ -186,6 +189,7 @@ fn test_dim5_round_trip_serialization_integrity() {
             pid: 5000,
             cmdline: "zoom".to_string(),
             display_name: "Zoom Workplace".to_string(),
+            ..Default::default()
         };
 
         ledger.grant_permission(&app, SensorType::Microphone, PermissionState::WhileUsingApp).unwrap();
@@ -204,6 +208,7 @@ fn test_dim5_round_trip_serialization_integrity() {
         pid: 5000,
         cmdline: "".to_string(),
         display_name: "Zoom".to_string(),
+        ..Default::default()
     };
 
     let mut ledger_mut = reloaded;
@@ -232,6 +237,7 @@ fn test_dim6_app_id_spoofing_isolation() {
         sha256: "rogue-hash".to_string(),
         pid: 6666,
         cmdline: "/tmp/attacker/brave".to_string(),
+        ..Default::default()
     };
 
     // 3. Verify the rogue binary CANNOT hijack the permission because its App ID is different!
@@ -257,6 +263,7 @@ fn test_dim7_stream_session_duration_and_onetime_auto_revocation() {
         pid: 7777,
         cmdline: "cheese".to_string(),
         display_name: "Cheese Webcam".to_string(),
+        ..Default::default()
     };
 
     let now = chrono::Local::now().timestamp();
@@ -452,6 +459,7 @@ fn test_dim11_sqlite_wal_persistence_and_concurrency() {
                     sha256: "".to_string(),
                     pid: 1000 + thread_idx * 100 + i,
                     cmdline: "".to_string(),
+                    ..Default::default()
                 };
                 local_ledger.grant_permission(&app, SensorType::Microphone, PermissionState::WhileUsingApp).unwrap();
                 let status = local_ledger.get_sensor_status(SensorType::Microphone);
@@ -483,6 +491,7 @@ fn test_dim12_stream_cut_vs_permanent_deny_and_unblock() {
         sha256: "".to_string(),
         pid: 286866,
         cmdline: "brave".to_string(),
+        ..Default::default()
     };
 
     // 1. Initial grant: While using the app
@@ -589,6 +598,7 @@ fn test_dim14_multi_sensor_coexistence_and_no_cascade_wipeout() {
         sha256: "testsha256".to_string(),
         pid: 1234,
         cmdline: "brave".to_string(),
+        ..Default::default()
     };
 
     // 1. Grant Camera: Denied
@@ -627,6 +637,7 @@ fn test_dim14_multi_sensor_coexistence_and_no_cascade_wipeout() {
         sha256: "testsha".to_string(),
         pid: 5678,
         cmdline: "qrca".to_string(),
+        ..Default::default()
     };
     assert_eq!(ledger.get_permission(&new_app.app_id, SensorType::Camera), PermissionState::AskEveryTime);
     assert_eq!(ledger.get_permission(&new_app.app_id, SensorType::Microphone), PermissionState::AskEveryTime);
@@ -701,7 +712,71 @@ fn test_dim16_compositor_whitelisting_and_proc_comm_fallback() {
     // 3. Test comm fallback on PID 1 (systemd) or any root/capability-restricted PID
     let init_identity = AppIdentity::from_pid(1);
     assert_eq!(init_identity.binary_name, "systemd", "PID 1 comm must resolve to systemd");
-    assert_eq!(init_identity.exe_path, "/usr/bin/systemd");
+    assert!(init_identity.exe_path == "/usr/lib/systemd/systemd" || init_identity.exe_path == "/usr/bin/systemd", "PID 1 exe_path must resolve to valid systemd path");
     assert!(SYSTEM_MANAGERS.contains(&init_identity.binary_name.as_str()), "systemd must be in SYSTEM_MANAGERS");
 }
+
+#[test]
+fn test_dim17_anti_spoofing_system_manager_path_validation() {
+    use dgpl_permission_manager_core::direct_device_interceptor::DirectDeviceInterceptor;
+
+    // 1. Positive Tests: Legitimate system managers in /usr/bin, /usr/lib, /bin
+    assert!(DirectDeviceInterceptor::is_trusted_system_manager("/usr/bin/kwin_wayland", "kwin_wayland"), "Trusted /usr/bin compositor must be allowed");
+    assert!(DirectDeviceInterceptor::is_trusted_system_manager("/usr/bin/plasmashell", "plasmashell"), "Trusted /usr/bin shell must be allowed");
+    assert!(DirectDeviceInterceptor::is_trusted_system_manager("/usr/lib/pipewire/pipewire", "pipewire"), "Trusted /usr/lib pipewire must be allowed");
+    assert!(DirectDeviceInterceptor::is_trusted_system_manager("/bin/systemd", "systemd"), "Trusted /bin systemd must be allowed");
+
+    // 2. Negative Tests: Imposter binaries in /tmp, /dev/shm, /home
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/tmp/kwin_wayland", "kwin_wayland"), "Imposter binary in /tmp MUST be rejected!");
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/tmp/plasmashell", "plasmashell"), "Imposter binary in /tmp MUST be rejected!");
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/dev/shm/pipewire", "pipewire"), "Imposter binary in /dev/shm MUST be rejected!");
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/home/vikas/kwin_wayland", "kwin_wayland"), "Imposter binary in user home MUST be rejected!");
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/run/user/1000/kwin_wayland", "kwin_wayland"), "Imposter in /run/user MUST be rejected!");
+
+    // 3. Negative Tests: Fileless memory execution & self-deleted binaries
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("memfd:kwin_wayland (deleted)", "kwin_wayland"), "memfd_create fileless malware MUST be rejected!");
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/usr/bin/kwin_wayland (deleted)", "kwin_wayland"), "Unlinked/deleted binary inode MUST be rejected!");
+
+    // 4. Negative Tests: Non-whitelisted binary in system directory
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/usr/bin/malicious_recorder", "malicious_recorder"), "Unwhitelisted binary must be rejected");
+
+    // 5. Negative Tests: Boundary inputs
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("", "kwin_wayland"));
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/usr/bin/kwin_wayland", ""));
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("unknown", "unknown"));
+}
+
+#[test]
+fn test_dim18_camera_hardware_auto_unblock_and_multi_camera_probing() {
+    use dgpl_permission_manager_core::SensorHardwareController;
+
+    // 1. Enumerate all physical camera hardware devices
+    let cameras = SensorHardwareController::enumerate_camera_devices();
+    println!("Enumerated cameras: {:?}", cameras);
+
+    // If host has camera hardware, verify descriptor integrity
+    if !cameras.is_empty() {
+        let primary = &cameras[0];
+        assert!(!primary.card_name.is_empty(), "Camera card name must not be empty");
+        assert!(!primary.video_nodes.is_empty(), "Camera must have at least one /dev/video node");
+        assert!(primary.is_default, "First camera must be marked as default");
+    }
+
+    // 2. Test camera killswitch status detection
+    let is_killswitched = SensorHardwareController::is_camera_killswitched();
+    println!("Current physical camera killswitched state: {}", is_killswitched);
+
+    // 3. Idempotency test of set_camera_state(true) followed by state check
+    let res = SensorHardwareController::set_camera_state(true);
+    assert!(res.is_ok(), "set_camera_state(true) must succeed");
+
+    // 4. Test targeted camera node ACL manipulation
+    if let Some(first_cam) = cameras.first() {
+        if let Some(node) = first_cam.video_nodes.first() {
+            let res_node = SensorHardwareController::set_camera_node_state(node, true);
+            assert!(res_node.is_ok(), "Setting ACL on specific camera node must succeed");
+        }
+    }
+}
+
 

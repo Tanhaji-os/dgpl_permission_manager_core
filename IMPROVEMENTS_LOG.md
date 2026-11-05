@@ -1,5 +1,25 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-05] — Anti-Spoofing System Path Hardening, Fileless Malware Defense & Camera Hardware Auto-Unblock
+- **Problems Solved**:
+  1. **System Manager Imposter & Spoofing Vulnerability**:
+     - *Root Cause*: Process whitelisting in `SYSTEM_MANAGERS` compared simple binary basenames (`kwin_wayland`, `plasmashell`, `pipewire`). A malicious executable in `/tmp/kwin_wayland`, `/dev/shm/plasmashell`, or a process calling `prctl(PR_SET_NAME, "kwin_wayland")` matched the whitelist and bypassed permission checks.
+     - *Resolution*: Enforced `DirectDeviceInterceptor::is_trusted_system_manager(exe_path, binary_name)`. System managers are whitelisted **only** if their canonical executable path resides strictly in `/usr/bin/`, `/usr/lib/`, `/usr/libexec/`, or `/bin/`. Any binary originating from `/tmp/`, `/var/tmp/`, `/dev/shm/`, `/run/user/`, `/home/`, or pointing to `(deleted)` / `memfd:` is immediately classified as an imposter and subjected to strict permission gating.
+  2. **Fileless RAM Execution & Self-Deleted Malware Defense**:
+     - *Root Cause*: Attackers running fileless malware via `memfd_create` or unlinking binaries post-execution presented unresolvable paths (`memfd:payload (deleted)` or `/tmp/malware (deleted)`), appearing as generic `"unknown"` apps in prompt dialogs.
+     - *Resolution*: Added `is_fileless_or_unlinked` and `is_suspicious_location` security flags to `AppIdentity`. Automatically flags suspicious processes as `⚠️ Suspicious Binary` or `⚠️ Fileless / Memory Binary`, mapping App ID to `untrusted:memfd_pid_<pid>` with mandatory user-gated block defaults.
+  3. **Camera Hardware Auto-Unblock & Multi-Camera Enumeration Engine**:
+     - *Root Cause*: When Camera Level 1 hardware killswitch was disabled, approving Level 2 permissions (either "While using app" or "Only this time") granted permission in SQLite, but the physical `/dev/video*` ACLs remained stripped (`u:<user>:---`) and drivers remained blocked, producing application launch errors or blank frames.
+     - *Resolution*:
+       - Integrated **Hardware Auto-Unblock Interlock**: Approving a Camera permission prompt ("While using app" or "Only this time") automatically invokes `SensorHardwareController::set_camera_state(true)`, dynamically restoring read-write ACLs on `/dev/video*` and binding drivers if necessary.
+       - Implemented `SensorHardwareController::enumerate_camera_devices() -> Vec<CameraDeviceInfo>`: Dynamically groups `/dev/video*` nodes by physical camera hardware descriptor and USB/PCI bus topology, displaying camera card names (e.g. `HP Wide Vision HD Camera (/dev/video0, /dev/video1)`) in UI prompts.
+       - Added `is_camera_killswitched()` and targeted node ACL control `set_camera_node_state(node, enabled)`.
+- **Architectural Enhancements**:
+  - Added Dimension 17 (`test_dim17_anti_spoofing_system_manager_path_validation`): 10 multi-vector positive/negative test cases proving zero bypasses for imposters in `/tmp`, `/dev/shm`, user home, `memfd_create`, or unlinked inodes.
+  - Added Dimension 18 (`test_dim18_camera_hardware_auto_unblock_and_multi_camera_probing`): Validates physical camera enumeration, killswitch status, and ACL manipulation. All 18/18 tests passing.
+
+---
+
 ## [2026-11-05] — Compositor Proc Comm Fallback, System Manager Whitelisting & Test Suite Isolation
 - **Problems Solved**:
   1. **KWin Wayland ScreenCast Repeated Modal Loop & `bin:/usr/bin/unknown` Identity**:

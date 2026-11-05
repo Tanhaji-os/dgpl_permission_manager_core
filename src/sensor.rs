@@ -2,7 +2,16 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use serde::{Deserialize, Serialize};
 use crate::types::{SensorHardwareProfile, SensorStatus, SensorType};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CameraDeviceInfo {
+    pub card_name: String,        // e.g. "HP Wide Vision HD Camera: HP Wi"
+    pub bus_info: String,         // e.g. "usb1/1-3/1-3:1.0"
+    pub video_nodes: Vec<String>, // e.g. ["/dev/video0", "/dev/video1"]
+    pub is_default: bool,
+}
 
 pub struct SensorHardwareController;
 
@@ -284,6 +293,86 @@ impl SensorHardwareController {
         }
 
         Ok(())
+    }
+
+    /// Enumerate all distinct physical camera hardware devices attached to the workstation.
+    /// Groups /dev/video* capture nodes by physical card name and USB/PCI bus path.
+    pub fn enumerate_camera_devices() -> Vec<CameraDeviceInfo> {
+        let mut devices_map: HashMap<String, CameraDeviceInfo> = HashMap::new();
+        let v4l_dir = Path::new("/sys/class/video4linux");
+
+        if let Ok(entries) = fs::read_dir(v4l_dir) {
+            let mut entries_vec: Vec<_> = entries.flatten().collect();
+            entries_vec.sort_by_key(|e| e.file_name());
+
+            for entry in entries_vec {
+                let p = entry.path();
+                let node_name = entry.file_name().to_string_lossy().to_string();
+                let dev_node = format!("/dev/{}", node_name);
+
+                let card_name = fs::read_to_string(p.join("name"))
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_else(|_| "Unknown Camera".to_string());
+
+                let bus_info = fs::read_link(&p)
+                    .map(|target| {
+                        let s = target.to_string_lossy();
+                        if let Some(idx) = s.find("/usb") {
+                            s[idx..].split('/').take(3).collect::<Vec<_>>().join("/")
+                        } else {
+                            s.to_string()
+                        }
+                    })
+                    .unwrap_or_else(|_| "default".to_string());
+
+                let key = format!("{}:{}", card_name, bus_info);
+                let entry = devices_map.entry(key).or_insert_with(|| CameraDeviceInfo {
+                    card_name: card_name.clone(),
+                    bus_info: bus_info.clone(),
+                    video_nodes: Vec::new(),
+                    is_default: false,
+                });
+                entry.video_nodes.push(dev_node);
+            }
+        }
+
+        let mut result: Vec<CameraDeviceInfo> = devices_map.into_values().collect();
+        result.sort_by(|a, b| a.card_name.cmp(&b.card_name));
+        if let Some(first) = result.first_mut() {
+            first.is_default = true;
+        }
+        result
+    }
+
+    /// Check if the physical camera is currently killswitched or ACL-blocked for the active user
+    pub fn is_camera_killswitched() -> bool {
+        let video_devices = Self::discover_video_devices();
+        if video_devices.is_empty() {
+            return true;
+        }
+        for dev in &video_devices {
+            if fs::File::open(dev).is_ok() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Granularly set hardware ACL access on a specific camera device node
+    pub fn set_camera_node_state(node: &str, enabled: bool) -> Result<(), String> {
+        let user = Self::get_active_username();
+        let acl_arg = if enabled {
+            format!("u:{}:rw", user)
+        } else {
+            format!("u:{}:---", user)
+        };
+        let status = Command::new("setfacl")
+            .args(["-m", &acl_arg, node])
+            .status();
+        match status {
+            Ok(s) if s.success() => Ok(()),
+            _ => Err(format!("Failed to set ACL {} on {}", acl_arg, node)),
+        }
     }
 
     pub fn is_camera_hardware_open() -> bool {

@@ -263,6 +263,8 @@ pub struct AppIdentity {
     pub sha256: String,           // SHA-256 binary hash
     pub pid: u32,
     pub cmdline: String,
+    pub is_fileless_or_unlinked: bool, // memfd: or (deleted)
+    pub is_suspicious_location: bool,  // /tmp, /dev/shm, /var/tmp
 }
 
 impl AppIdentity {
@@ -275,31 +277,58 @@ impl AppIdentity {
             .map(|c| c.trim().to_string())
             .unwrap_or_default();
 
-        let (exe_path, binary_name) = if !raw_exe.is_empty() && raw_exe != "unknown" {
-            let bin = Path::new(&raw_exe)
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| if !comm.is_empty() { comm.clone() } else { format!("pid_{}", pid) });
-            (raw_exe, bin)
-        } else if !comm.is_empty() {
-            (format!("/usr/bin/{}", comm), comm.clone())
-        } else {
-            ("unknown".to_string(), format!("pid_{}", pid))
-        };
+        let is_fileless_or_unlinked = raw_exe.contains("(deleted)") || raw_exe.starts_with("memfd:");
+        let is_suspicious_location = raw_exe.starts_with("/tmp/")
+            || raw_exe.starts_with("/var/tmp/")
+            || raw_exe.starts_with("/dev/shm/")
+            || raw_exe.starts_with("/run/user/");
 
-        let cmdline = std::fs::read(format!("/proc/{}/cmdline", pid))
+        let cmdline_vec = std::fs::read(format!("/proc/{}/cmdline", pid))
             .map(|bytes| {
                 bytes
                     .split(|&b| b == 0)
                     .filter(|s| !s.is_empty())
                     .map(|s| String::from_utf8_lossy(s).to_string())
                     .collect::<Vec<_>>()
-                    .join(" ")
             })
             .unwrap_or_default();
+        let cmdline = cmdline_vec.join(" ");
+        let first_arg = cmdline_vec.first().cloned().unwrap_or_default();
 
-        let app_id = resolve_app_id(pid, &exe_path, &binary_name);
-        let display_name = format_display_name(&app_id, &binary_name);
+        let (exe_path, binary_name) = if !raw_exe.is_empty() && raw_exe != "unknown" {
+            let bin = Path::new(&raw_exe)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| if !comm.is_empty() { comm.clone() } else { format!("pid_{}", pid) });
+            (raw_exe, bin)
+        } else if !first_arg.is_empty() && (first_arg.starts_with("/usr/bin/") || first_arg.starts_with("/usr/lib/") || first_arg.starts_with("/bin/")) && Path::new(&first_arg).exists() {
+            // Authentic capability-masked system binary (e.g. /usr/bin/kwin_wayland)
+            let bin = Path::new(&first_arg)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| comm.clone());
+            (first_arg, bin)
+        } else if !comm.is_empty() {
+            (format!("/usr/bin/{}", comm), comm.clone())
+        } else {
+            ("unknown".to_string(), format!("pid_{}", pid))
+        };
+
+        let app_id = if is_fileless_or_unlinked {
+            format!("untrusted:memfd_pid_{}", pid)
+        } else if is_suspicious_location {
+            format!("untrusted:tmp_{}", binary_name)
+        } else {
+            resolve_app_id(pid, &exe_path, &binary_name)
+        };
+
+        let display_name = if is_fileless_or_unlinked {
+            format!("⚠️ Fileless / Memory Binary (PID {})", pid)
+        } else if is_suspicious_location {
+            format!("⚠️ Suspicious Binary [{}] (PID {})", binary_name, pid)
+        } else {
+            format_display_name(&app_id, &binary_name)
+        };
 
         Self {
             app_id,
@@ -309,6 +338,8 @@ impl AppIdentity {
             sha256: String::new(),
             pid,
             cmdline,
+            is_fileless_or_unlinked,
+            is_suspicious_location,
         }
     }
 
@@ -333,6 +364,8 @@ impl AppIdentity {
                 sha256: String::new(),
                 pid: 0,
                 cmdline: clean_query.to_string(),
+                is_fileless_or_unlinked: false,
+                is_suspicious_location: false,
             };
         }
 
@@ -345,6 +378,11 @@ impl AppIdentity {
                 .unwrap_or_else(|| clean_query.to_string());
             let app_id = resolve_app_id(0, &exe_path, &binary_name);
             let display_name = format_display_name(&app_id, &binary_name);
+            let is_fileless_or_unlinked = exe_path.contains("(deleted)") || exe_path.starts_with("memfd:");
+            let is_suspicious_location = exe_path.starts_with("/tmp/")
+                || exe_path.starts_with("/var/tmp/")
+                || exe_path.starts_with("/dev/shm/")
+                || exe_path.starts_with("/run/user/");
             return Self {
                 app_id,
                 display_name,
@@ -353,6 +391,8 @@ impl AppIdentity {
                 sha256: String::new(),
                 pid: 0,
                 cmdline: clean_query.to_string(),
+                is_fileless_or_unlinked,
+                is_suspicious_location,
             };
         }
 
@@ -368,6 +408,8 @@ impl AppIdentity {
             sha256: String::new(),
             pid: 0,
             cmdline: clean_query.to_string(),
+            is_fileless_or_unlinked: false,
+            is_suspicious_location: false,
         }
     }
 }

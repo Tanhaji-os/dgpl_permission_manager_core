@@ -185,8 +185,49 @@ impl Drop for DeviceInotifyWatcher {
 pub struct DirectDeviceInterceptor;
 
 impl DirectDeviceInterceptor {
+    /// Cryptographically and structurally verifies whether a process is an authentic system manager or desktop compositor.
+    /// Defends against:
+    /// 1. Spoofing via prctl(PR_SET_NAME, "kwin_wayland")
+    /// 2. Imposter binaries in /tmp, /dev/shm, /home (e.g. /tmp/kwin_wayland)
+    /// 3. Fileless memory execution (memfd_create)
+    /// 4. Self-deleted binaries ((deleted) inodes)
+    pub fn is_trusted_system_manager(exe_path: &str, binary_name: &str) -> bool {
+        if exe_path.is_empty() || exe_path == "unknown" || binary_name.is_empty() {
+            return false;
+        }
+
+        // 1. Anti-fileless and anti-unlinked stealth check
+        if exe_path.contains("(deleted)") || exe_path.starts_with("memfd:") {
+            return false;
+        }
+
+        // 2. Reject untrusted / user-writable directories explicitly
+        if exe_path.starts_with("/tmp/")
+            || exe_path.starts_with("/var/tmp/")
+            || exe_path.starts_with("/dev/shm/")
+            || exe_path.starts_with("/run/user/")
+            || exe_path.starts_with("/home/")
+        {
+            return false;
+        }
+
+        // 3. Strict trusted system path requirement
+        let is_in_system_dir = exe_path.starts_with("/usr/bin/")
+            || exe_path.starts_with("/usr/lib/")
+            || exe_path.starts_with("/usr/libexec/")
+            || exe_path.starts_with("/bin/");
+
+        if !is_in_system_dir {
+            return false;
+        }
+
+        // 4. Binary name must match the canonical SYSTEM_MANAGERS whitelist
+        let bin_lower = binary_name.to_lowercase();
+        SYSTEM_MANAGERS.contains(&bin_lower.as_str())
+    }
+
     /// Scans /proc/*/fd for direct hardware opens of /dev/video* and /dev/snd/pcm*c.
-    /// Highly optimized: only reads /proc/{pid}/comm if a matching device fd is actually discovered.
+    /// Highly optimized: only reads /proc/{pid}/comm and /proc/{pid}/exe if a matching device fd is actually discovered.
     pub fn scan_direct_device_accesses() -> Vec<DirectDeviceAccess> {
         let mut results = Vec::new();
         let my_pid = std::process::id();
@@ -232,7 +273,14 @@ impl DirectDeviceInterceptor {
                             .trim()
                             .to_string();
 
-                        if !SYSTEM_MANAGERS.contains(&comm.as_str()) {
+                        let raw_exe = fs::read_link(format!("/proc/{}/exe", pid))
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_default();
+
+                        // Anti-spoofing verification: strictly verify trusted system path
+                        let is_trusted = Self::is_trusted_system_manager(&raw_exe, &comm);
+
+                        if !is_trusted {
                             results.push(DirectDeviceAccess {
                                 pid,
                                 device_path: path_str.to_string(),

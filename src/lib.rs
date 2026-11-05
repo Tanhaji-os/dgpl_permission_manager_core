@@ -42,6 +42,11 @@ impl PermissionEngine {
         SensorHardwareController::probe_sensor_hardware()
     }
 
+    /// Enumerate all distinct physical camera devices attached to workstation
+    pub fn enumerate_camera_devices(&self) -> Vec<CameraDeviceInfo> {
+        SensorHardwareController::enumerate_camera_devices()
+    }
+
     pub fn evaluate_request(&self, pid: u32, sensor: SensorType) -> AccessDecision {
         let app = AppIdentity::from_pid(pid);
         let mut ledger = self.ledger.lock().unwrap();

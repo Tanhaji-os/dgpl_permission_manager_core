@@ -152,17 +152,19 @@ impl PipeWireBroker {
             let node_name_lower = props["node.name"].as_str().unwrap_or("").to_lowercase();
             let app_name_prop_lower = props["application.name"].as_str().unwrap_or("").to_lowercase();
 
-            // Comprehensive system manager & desktop compositor exclusion:
-            if crate::direct_device_interceptor::SYSTEM_MANAGERS.contains(&binary_lower.as_str())
-                || crate::direct_device_interceptor::SYSTEM_MANAGERS.contains(&client_bin_lower.as_str())
-                || binary_lower.starts_with("xdg-desktop-portal")
-                || client_bin_lower.starts_with("xdg-desktop-portal")
-                || client_name_lower.contains("kwin")
-                || client_name_lower.contains("plasmashell")
-                || app_name_prop_lower.contains("kwin")
-                || app_name_prop_lower.contains("plasmashell")
-                || node_name_lower.contains("kwin")
-            {
+            // Anti-spoofing verification: strictly verify trusted system path
+            let is_trusted_sys_mgr = crate::direct_device_interceptor::DirectDeviceInterceptor::is_trusted_system_manager(&app_identity.exe_path, &binary_lower)
+                || crate::direct_device_interceptor::DirectDeviceInterceptor::is_trusted_system_manager(&app_identity.exe_path, &client_bin_lower);
+
+            let is_trusted_portal = app_identity.exe_path.starts_with("/usr/")
+                && (binary_lower.starts_with("xdg-desktop-portal") || client_bin_lower.starts_with("xdg-desktop-portal"));
+
+            let is_trusted_compositor = app_identity.exe_path.starts_with("/usr/")
+                && (client_name_lower.contains("kwin") || client_name_lower.contains("plasmashell")
+                    || app_name_prop_lower.contains("kwin") || app_name_prop_lower.contains("plasmashell")
+                    || node_name_lower.contains("kwin"));
+
+            if is_trusted_sys_mgr || is_trusted_portal || is_trusted_compositor {
                 continue;
             }
 
