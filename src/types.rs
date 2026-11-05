@@ -37,6 +37,7 @@ pub enum SensorType {
     Microphone,
     Location,
     ScreenCast,
+    Clipboard,
 }
 
 impl fmt::Display for SensorType {
@@ -46,6 +47,7 @@ impl fmt::Display for SensorType {
             SensorType::Microphone => write!(f, "Microphone"),
             SensorType::Location => write!(f, "Location"),
             SensorType::ScreenCast => write!(f, "ScreenCast"),
+            SensorType::Clipboard => write!(f, "Clipboard"),
         }
     }
 }
@@ -57,6 +59,7 @@ impl SensorType {
             SensorType::Microphone => "microphone",
             SensorType::Location => "location",
             SensorType::ScreenCast => "screencast",
+            SensorType::Clipboard => "clipboard",
         }
     }
 
@@ -70,6 +73,7 @@ impl SensorType {
             SensorType::Microphone => "🎙️",
             SensorType::Location => "📍",
             SensorType::ScreenCast => "🖥️",
+            SensorType::Clipboard => "📋",
         }
     }
 
@@ -79,6 +83,7 @@ impl SensorType {
             "microphone" | "mic" | "audio" => Some(SensorType::Microphone),
             "location" | "geo" | "gps" => Some(SensorType::Location),
             "screencast" | "screen" | "capture" => Some(SensorType::ScreenCast),
+            "clipboard" | "clip" => Some(SensorType::Clipboard),
             _ => None,
         }
     }
@@ -566,6 +571,7 @@ pub struct SensorHardwareProfile {
     pub location_provider: String,
     pub has_screencast: bool,
     pub screencast_backend: String,
+    pub has_clipboard: bool,
     pub display_server: String,
     pub active_user: String,
 }
@@ -585,6 +591,7 @@ impl Default for SensorHardwareProfile {
             location_provider: "None".to_string(),
             has_screencast: false,
             screencast_backend: "None".to_string(),
+            has_clipboard: true,
             display_server: "Unknown".to_string(),
             active_user: "root".to_string(),
         }

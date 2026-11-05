@@ -854,3 +854,146 @@ fn test_dim19_multi_sensor_reference_counting_and_auto_killswitch() {
     assert_eq!(engine.count_active_streams_for_sensor(SensorType::Location), 0);
     assert!(engine.get_active_sensors().is_empty());
 }
+
+#[test]
+fn test_dimension_20_clipboard_privacy_shield_and_auto_wipe() {
+    use dgpl_permission_manager_core::types::{PermissionState, SensorStatus, SensorType};
+    use dgpl_permission_manager_core::clipboard_guard::{
+        compute_sha256, ClipboardGuard, SensitiveScanner,
+    };
+    use dgpl_permission_manager_core::ledger::PermissionLedger;
+
+    // 1. Boundary & Invariant: SensorType::Clipboard properties
+    let clip = SensorType::Clipboard;
+    assert_eq!(clip.as_str(), "clipboard");
+    assert_eq!(clip.icon(), "📋");
+    assert_eq!(format!("{}", clip), "Clipboard");
+    assert_eq!(SensorType::from_str_loose("clipboard"), Some(SensorType::Clipboard));
+    assert_eq!(SensorType::from_str_loose("clip"), Some(SensorType::Clipboard));
+    assert_eq!(SensorType::from_str_loose("CLIPBOARD"), Some(SensorType::Clipboard));
+
+    // 2. Sensitive Pattern Scanner - Positive Triggers
+    let scanner = SensitiveScanner::new();
+
+    // SSH Private Key
+    let ssh_key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABlwAAAAdzc2gtcn\n-----END OPENSSH PRIVATE KEY-----";
+    let match_ssh = scanner.scan(ssh_key);
+    assert!(match_ssh.is_some(), "SSH private key must be detected");
+    assert_eq!(match_ssh.unwrap().category, "SSH/TLS Private Key");
+
+    // AWS Access Key ID
+    let aws_key = "export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\nexport AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    let match_aws = scanner.scan(aws_key);
+    assert!(match_aws.is_some(), "AWS key must be detected");
+
+    // GitHub Personal Access Token
+    let ghp = "git clone https://ghp_1234567890abcdefghijklmnopqrstuvwxyz@github.com/org/repo.git";
+    let match_ghp = scanner.scan(ghp);
+    assert!(match_ghp.is_some(), "GitHub PAT must be detected");
+    assert_eq!(match_ghp.unwrap().category, "GitHub Personal Access Token");
+
+    // JWT Token
+    let jwt = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IlZpazgifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+    let match_jwt = scanner.scan(jwt);
+    assert!(match_jwt.is_some(), "JWT token must be detected");
+
+    // Generic Bearer Token
+    let bearer = "Authorization: Bearer 99a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0";
+    let match_bearer = scanner.scan(bearer);
+    assert!(match_bearer.is_some(), "Bearer token must be detected");
+
+    // 3. Sensitive Pattern Scanner - Negative Triggers (Zero False Positives)
+    let normal_prose = "Hello, this is a normal sentence discussing an aws_key variable name.";
+    assert!(scanner.scan(normal_prose).is_none(), "Normal prose must not trigger false positives");
+
+    let code_snippet = "fn calculate_total(items: &[u32]) -> u32 {\n    items.iter().sum()\n}";
+    assert!(scanner.scan(code_snippet).is_none(), "Normal Rust code must not trigger false positives");
+
+    let normal_url = "https://github.com/durbhasigurukulam/dgpl_permission_manager";
+    assert!(scanner.scan(normal_url).is_none(), "Normal GitHub URL must not trigger false positives");
+
+    // Edge Case: Length bounding on giant text dumps (35KB)
+    let giant_blob = "A".repeat(35_000);
+    assert!(scanner.scan(&giant_blob).is_none(), "Giant repetitive blob must be evaluated without timeout");
+
+    // 4. SHA-256 Hash Verification
+    let h1 = compute_sha256("test_secret_payload");
+    let h2 = compute_sha256("test_secret_payload");
+    let h3 = compute_sha256("different_payload");
+    assert_eq!(h1, h2, "SHA-256 hash must be deterministic");
+    assert_ne!(h1, h3, "Different content must produce different hashes");
+    assert_eq!(h1.len(), 64, "SHA-256 hex string must be exactly 64 characters");
+
+    // 5. ClipboardGuard State Machine & Edge Cases
+    let guard = ClipboardGuard::new();
+    assert_eq!(guard.get_timeout_secs(), 1800, "Default timeout must be 30 minutes (1800s)");
+    assert!(guard.get_timer_status().is_none(), "Initially timer must be disarmed");
+
+    // Arm timer on sensitive payload
+    guard.handle_clipboard_change("AKIAIOSFODNN7EXAMPLE");
+    let status = guard.get_timer_status();
+    assert!(status.is_some(), "Timer must be armed after copying AWS key");
+    let (cat, remaining, total) = status.unwrap();
+    assert_eq!(cat, "AWS Access Key ID");
+    assert_eq!(total, 1800);
+    assert!(remaining <= 1800);
+
+    // Dynamic timeout reconfiguration test (e.g. user sets 300s / 5m in settings)
+    guard.set_timeout_secs(300);
+    assert_eq!(guard.get_timeout_secs(), 300);
+    let updated_status = guard.get_timer_status().unwrap();
+    assert_eq!(updated_status.2, 300, "Active timer total must update to new timeout");
+
+    // Friendly duration parsing and formatting tests
+    use dgpl_permission_manager_core::clipboard_guard::{format_duration_friendly, parse_duration_friendly};
+    assert_eq!(format_duration_friendly(1800), "30m");
+    assert_eq!(format_duration_friendly(45), "45s");
+    assert_eq!(format_duration_friendly(3600), "1h");
+    assert_eq!(parse_duration_friendly("30m"), Some(1800));
+    assert_eq!(parse_duration_friendly("45s"), Some(45));
+    assert_eq!(parse_duration_friendly("1h"), Some(3600));
+    assert_eq!(parse_duration_friendly("120"), Some(120));
+
+    // Edge Case 1: User subsequently copies normal text before timeout expires -> Timer cancels!
+    guard.handle_clipboard_change("Just normal harmless text here.");
+    assert!(guard.get_timer_status().is_none(), "Timer must be cancelled when user copies normal text");
+
+    // 6. Permission Ledger & Hardware Killswitch Integration
+    let db_path = tempfile::NamedTempFile::new().unwrap().into_temp_path().to_path_buf();
+    let mut ledger = PermissionLedger::load_from_path(&db_path);
+
+    // Ledger queries clipboard status & default 30 min timeout
+    let initial_status = ledger.get_sensor_status(SensorType::Clipboard);
+    assert_eq!(initial_status, SensorStatus::Enabled);
+    assert_eq!(ledger.get_clipboard_auto_wipe_secs(), 1800, "Ledger default auto-wipe must be 30m (1800s)");
+
+    // User updates timeout in settings to 15m (900s)
+    assert!(ledger.set_clipboard_auto_wipe_secs(900).is_ok());
+    assert_eq!(ledger.get_clipboard_auto_wipe_secs(), 900);
+
+    // Set killswitch to Disabled
+    assert!(ledger.set_sensor_status(SensorType::Clipboard, SensorStatus::Disabled).is_ok());
+    assert_eq!(ledger.get_sensor_status(SensorType::Clipboard), SensorStatus::Disabled);
+
+    // Re-enable
+    assert!(ledger.set_sensor_status(SensorType::Clipboard, SensorStatus::Enabled).is_ok());
+    assert_eq!(ledger.get_sensor_status(SensorType::Clipboard), SensorStatus::Enabled);
+
+    // Per-app permission for Clipboard
+    let app = dgpl_permission_manager_core::types::AppIdentity {
+        app_id: "test.clipboard.app".to_string(),
+        display_name: "Test Clipboard App".to_string(),
+        binary_name: "test-clip".to_string(),
+        exe_path: "/usr/bin/test-clip".to_string(),
+        sha256: "testsha256clip".to_string(),
+        pid: 1234,
+        cmdline: "test-clip".to_string(),
+        ..Default::default()
+    };
+
+    assert!(ledger.grant_permission(&app, SensorType::Clipboard, PermissionState::AllowAlways).is_ok());
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Clipboard), PermissionState::AllowAlways);
+
+    assert!(ledger.grant_permission(&app, SensorType::Clipboard, PermissionState::Denied).is_ok());
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Clipboard), PermissionState::Denied);
+}

@@ -134,16 +134,19 @@ impl DatabaseManager {
             "#,
         )?;
 
-        // Seed default hardware sensor switches if empty
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM hardware_switches", [], |r| r.get(0))?;
-        if count == 0 {
-            for s in &[SensorType::Camera, SensorType::Microphone, SensorType::Location, SensorType::ScreenCast] {
-                conn.execute(
-                    "INSERT INTO hardware_switches (sensor, status, session_override, boot_id) VALUES (?1, 'enabled', NULL, '')",
-                    params![s.as_str()],
-                )?;
-            }
+        // Seed default hardware sensor switches
+        for s in &[SensorType::Camera, SensorType::Microphone, SensorType::Location, SensorType::ScreenCast, SensorType::Clipboard] {
+            conn.execute(
+                "INSERT OR IGNORE INTO hardware_switches (sensor, status, session_override, boot_id) VALUES (?1, 'enabled', NULL, '')",
+                params![s.as_str()],
+            )?;
         }
+
+        // Seed default clipboard auto-wipe timeout (default: 1800s = 30 minutes)
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('clipboard_auto_wipe_secs', '1800')",
+            [],
+        );
 
         // Handle boot ID check to clear temporary session overrides across system reboots
         let current_boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")
@@ -897,5 +900,29 @@ impl DatabaseManager {
             params![now_ist, app_id, app_name, binary, pid, sensor.as_str(), action],
         )?;
         Ok(())
+    }
+
+    pub fn get_meta(&self, key: &str) -> Option<String> {
+        let conn = self.open_connection().ok()?;
+        conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| r.get(0)).ok()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> SqlResult<()> {
+        let conn = self.open_connection()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_clipboard_auto_wipe_secs(&self) -> u64 {
+        self.get_meta("clipboard_auto_wipe_secs")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(1800) // Default 30 minutes (1800s)
+    }
+
+    pub fn set_clipboard_auto_wipe_secs(&self, secs: u64) -> SqlResult<()> {
+        self.set_meta("clipboard_auto_wipe_secs", &secs.to_string())
     }
 }

@@ -234,6 +234,7 @@ impl SensorHardwareController {
             location_provider,
             has_screencast,
             screencast_backend,
+            has_clipboard: true,
             display_server,
             active_user,
         }
@@ -508,6 +509,16 @@ impl SensorHardwareController {
         Ok(())
     }
 
+    // --- Clipboard Control ---
+
+    pub fn set_clipboard_state(enabled: bool) -> Result<(), String> {
+        if !enabled {
+            // Master killswitch: immediately wipe clipboard and clear history
+            crate::clipboard_guard::wipe_clipboard();
+        }
+        Ok(())
+    }
+
     /// Check if a given hardware/system sensor is currently physically disabled or killswitched
     pub fn is_sensor_hardware_disabled(sensor: SensorType) -> bool {
         match sensor {
@@ -515,6 +526,7 @@ impl SensorHardwareController {
             SensorType::Microphone => Self::is_microphone_muted(),
             SensorType::Location => false,
             SensorType::ScreenCast => false,
+            SensorType::Clipboard => false,
         }
     }
 
@@ -562,6 +574,12 @@ impl SensorHardwareController {
         map.insert(
             SensorType::ScreenCast,
             if hw.has_screencast { SensorStatus::Enabled } else { SensorStatus::Disabled },
+        );
+
+        // 5. Clipboard status
+        map.insert(
+            SensorType::Clipboard,
+            SensorStatus::Enabled,
         );
 
         map

@@ -7,6 +7,7 @@ pub mod geoclue_agent;
 pub mod lifecycle;
 pub mod portal_sync;
 pub mod direct_device_interceptor;
+pub mod clipboard_guard;
 
 pub use types::*;
 pub use db::*;
@@ -17,6 +18,7 @@ pub use geoclue_agent::*;
 pub use lifecycle::*;
 pub use portal_sync::*;
 pub use direct_device_interceptor::*;
+pub use clipboard_guard::*;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -132,6 +134,7 @@ impl PermissionEngine {
             SensorType::Microphone => SensorHardwareController::set_microphone_state(enabled)?,
             SensorType::Location => SensorHardwareController::set_location_state(enabled)?,
             SensorType::ScreenCast => SensorHardwareController::set_screencast_state(enabled)?,
+            SensorType::Clipboard => SensorHardwareController::set_clipboard_state(enabled)?,
         }
 
         let mut ledger = self.ledger.lock().unwrap();
@@ -163,6 +166,7 @@ impl PermissionEngine {
             SensorType::Microphone => SensorHardwareController::set_microphone_state(enabled)?,
             SensorType::Location => SensorHardwareController::set_location_state(enabled)?,
             SensorType::ScreenCast => SensorHardwareController::set_screencast_state(enabled)?,
+            SensorType::Clipboard => SensorHardwareController::set_clipboard_state(enabled)?,
         }
 
         let mut ledger = self.ledger.lock().unwrap();
@@ -183,6 +187,16 @@ impl PermissionEngine {
     pub fn get_app_last_used(&self, app_id: &str, sensor: SensorType) -> Option<SensorAccessMetadata> {
         let ledger = self.ledger.lock().unwrap();
         ledger.get_app_last_used(app_id, sensor)
+    }
+
+    pub fn get_clipboard_auto_wipe_secs(&self) -> u64 {
+        let ledger = self.ledger.lock().unwrap();
+        ledger.get_clipboard_auto_wipe_secs()
+    }
+
+    pub fn set_clipboard_auto_wipe_secs(&self, secs: u64) -> Result<(), String> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.set_clipboard_auto_wipe_secs(secs).map_err(|e| e.to_string())
     }
 
     pub fn record_stream_start(&self, node_id: u32, pid: u32, sensor: SensorType, mode: &str) -> String {

@@ -59,6 +59,16 @@ impl PermissionLedger {
         let _ = self.db.clear_session_sensor_override(sensor);
     }
 
+    pub fn get_clipboard_auto_wipe_secs(&self) -> u64 {
+        self.db.get_clipboard_auto_wipe_secs()
+    }
+
+    pub fn set_clipboard_auto_wipe_secs(&mut self, secs: u64) -> Result<(), std::io::Error> {
+        self.db
+            .set_clipboard_auto_wipe_secs(secs)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+
     // --- Level 2: App Level Operations ---
 
     pub fn evaluate_access(&mut self, app: &AppIdentity, sensor: SensorType) -> AccessDecision {
