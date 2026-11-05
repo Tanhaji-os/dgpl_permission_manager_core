@@ -1,5 +1,20 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-05] — Clipboard History Protection Invariant (DGPL-LAW-CLIP-001) & Eradication of clearClipboardHistory
+- **Incident Analysis & Problems Solved**:
+  1. **Accidental History Purging via `clearClipboardHistory` Anti-Pattern**:
+     - *Issue*: In initial auto-wipe implementation, `wipe_clipboard()` invoked both `clearClipboardContents` and `clearClipboardHistory` via KDE Klipper D-Bus. Calling `clearClipboardHistory` flushed Klipper's entire SQLite database (`history3.sqlite`), inadvertently purging all accumulated user clippings, snippets, notes, and links.
+     - *Root Cause*: Conflating ephemeral active selection buffer wiping with persistent clipboard history storage.
+     - *Resolution (`DGPL-LAW-CLIP-001`)*:
+       - Permanently removed `clearClipboardHistory` from `wipe_clipboard()`.
+       - Re-scoped auto-wipe strictly and exclusively to active selection buffers: `clearClipboardContents` via D-Bus, `wl-copy --clear` (CLIPBOARD and PRIMARY), and `xclip -i /dev/null`.
+       - Ensured Klipper's persistent history database (`history3.sqlite`) remains 100% untouched.
+       - Recompiled runtime binary, installed to `/usr/local/bin/dgpl-perm` and `~/.local/bin/dgpl-perm`, and restarted `dgpl-permission-manager.service`.
+  2. **Forensic Recovery Integration**:
+     - Successfully recovered 274 deleted historical clippings from raw NVMe partition space via `dgpl_disk_carver` and re-injected them into Klipper.
+
+---
+
 ## [2026-11-05] — Scoped Storage, Dotfile Tripwires & Zero-Wake Inotify Accessor Defense (Dimension 21)
 - **Problems Solved**:
   1. **Dotfile Credential Theft & Unauthorized Directory Scanning**:
