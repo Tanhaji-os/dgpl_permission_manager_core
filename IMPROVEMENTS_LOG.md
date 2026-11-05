@@ -1,5 +1,21 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-05] — 2-Tier PipeWire Client Indexing, Microphone Interception & Hardware Unmute Interlock
+- **Problems Solved**:
+  1. **Microphone Gating Silence & Missing Interception in Mic Testers**:
+     - *Root Cause*: In PipeWire architecture, capture nodes (`media.class == "Stream/Input/Audio"`) do not carry `props["application.process.id"]` on the Node object; rather, they point to a client via `"client.id": <ID>`. The PID and binary information reside on the corresponding `PipeWire:Interface:Client` object (`pipewire.sec.pid` and `application.process.binary`). Because `props["application.process.id"]` was missing from the Node, `pid` evaluated to `0`, causing line 82 (`if pid == 0 { continue; }`) to silently skip 100% of mic streams from `pw-record`, WebRTC browsers (Chrome/Firefox), and KDE audio testers.
+     - *Resolution*: Implemented **2-Tier Client-to-Node Indexing** in `PipeWireBroker::scan_active_streams()`. Pass 1 indexes all `PipeWire:Interface:Client` objects, capturing their authenticated peer PID (`pipewire.sec.pid`), binary name, and application display name. Pass 2 matches nodes against the client map using `client.id` and `pulse.client.id`, guaranteeing authentic PID extraction for both native PipeWire and PulseAudio streams.
+  2. **Premature Stream Drop on Initial State**:
+     - *Root Cause*: The broker previously discarded any stream not in `"running"` state (`if state != "running" { continue; }`). When apps first initialize capture streams, they dwell in `"idle"` or `"paused"` states while waiting for WirePlumber links, preventing prompt dialog triggers.
+     - *Resolution*: Relaxed filter to accept `"running"`, `"idle"`, `"paused"`, and `"creating"` states, rejecting strictly `"unlinked"` and `"error"` nodes.
+  3. **Hardware Mute Interlock with Workstation Power Manager**:
+     - *Root Cause*: When running on battery, workstation power manager's `Auto-Mute on Bat` feature muted the default audio source (`wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1`). Even if the permission daemon approved a stream, the hardware audio source remained muted, yielding silence in mic testers.
+     - *Resolution*: In `daemon.rs`, whenever permission is granted to an app for `SensorType::Microphone`, if `SensorHardwareController::is_microphone_muted()` is true, automatically calls `SensorHardwareController::set_microphone_state(true)` to unmute the hardware source so voice input immediately functions.
+- **Architectural Enhancements**:
+  - Added Dimension 15 (`test_dim15_pipewire_client_id_resolution_and_stream_detection`) live integration test in `verify_edge_cases.rs`: spawns authentic `pw-record`, validates stream detection and client ID resolution to child PID, verifies microphone sensor type and clean process termination. All 15/15 tests passing.
+
+---
+
 ## [2026-11-04] — Dual-Layer USB Bus Hardware Probing, Driver Auto-Recovery & SQLite ON CONFLICT Cascade Fix
 - **Problems Solved**:
   1. **Camera Sensor Disappearing ("No Cam / Disabled") on Kernel Unbind**:

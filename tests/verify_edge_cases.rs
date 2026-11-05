@@ -638,3 +638,42 @@ fn test_dim14_multi_sensor_coexistence_and_no_cascade_wipeout() {
     assert_eq!(ledger.get_permission(&app.app_id, SensorType::ScreenCast), PermissionState::AskEveryTime);
 }
 
+#[test]
+fn test_dim15_pipewire_client_id_resolution_and_stream_detection() {
+    use dgpl_permission_manager_core::PipeWireBroker;
+    use std::process::Command;
+    use std::time::Duration;
+    use std::thread::sleep;
+
+    // 1. Scan active streams on idle system
+    let initial_streams = PipeWireBroker::scan_active_streams();
+    println!("Initial active PipeWire streams: {}", initial_streams.len());
+
+    // 2. Spawn a live PipeWire capture stream (pw-record)
+    let tmp_wav = format!("/tmp/test_pw_broker_{}.wav", std::process::id());
+    if let Ok(mut child) = Command::new("pw-record")
+        .arg(&tmp_wav)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        let child_pid = child.id();
+        sleep(Duration::from_millis(600));
+
+        let streams = PipeWireBroker::scan_active_streams();
+        let found_stream = streams.iter().find(|s| s.pid == child_pid || s.binary == "pw-record");
+
+        // Clean up child immediately
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&tmp_wav);
+
+        assert!(found_stream.is_some(), "pw-record stream MUST be detected via PipeWire Client-to-Node PID resolution!");
+        let s = found_stream.unwrap();
+        assert_eq!(s.sensor, SensorType::Microphone);
+        assert_eq!(s.media_class, "Stream/Input/Audio");
+        assert!(s.pid > 0);
+        assert!(!s.binary.is_empty());
+    }
+}
+

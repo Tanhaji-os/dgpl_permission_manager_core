@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::process::Command;
 use chrono::Local;
 use serde_json::Value;
@@ -16,6 +17,14 @@ pub struct DetectedStream {
     pub sensor: SensorType,
     pub media_class: String,
     pub state: String,
+}
+
+#[derive(Debug, Clone)]
+struct PipeWireClientMeta {
+    pid: u32,
+    binary: String,
+    name: String,
+    app_id: String,
 }
 
 impl PipeWireBroker {
@@ -37,6 +46,41 @@ impl PipeWireBroker {
             None => return streams,
         };
 
+        // Pass 1: Index all PipeWire Client objects (client.id -> client metadata)
+        let mut client_map: HashMap<u32, PipeWireClientMeta> = HashMap::new();
+        for item in items {
+            let type_str = item["type"].as_str().unwrap_or("");
+            if type_str == "PipeWire:Interface:Client" {
+                let client_id = item["id"].as_u64().unwrap_or(0) as u32;
+                if client_id == 0 {
+                    continue;
+                }
+                let props = &item["info"]["props"];
+                let pid = props["application.process.id"]
+                    .as_u64()
+                    .or_else(|| props["pipewire.sec.pid"].as_u64())
+                    .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
+                    .or_else(|| props["pipewire.sec.pid"].as_str().and_then(|s| s.parse::<u64>().ok()))
+                    .unwrap_or(0) as u32;
+
+                let binary = props["application.process.binary"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                let name = props["application.name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                let app_id = props["application.id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+
+                client_map.insert(client_id, PipeWireClientMeta { pid, binary, name, app_id });
+            }
+        }
+
+        // Pass 2: Inspect all Stream Nodes
         for item in items {
             let type_str = item["type"].as_str().unwrap_or("");
             if type_str != "PipeWire:Interface:Node" {
@@ -66,16 +110,37 @@ impl PipeWireBroker {
                 let node_id = item["id"].as_u64().unwrap_or(0) as u32;
                 let state = item["info"]["state"].as_str().unwrap_or("unknown").to_string();
 
-                // Only running streams represent active hardware sensor access!
-                // Suspended, idle, or paused streams do not capture frames or audio.
-                if state != "running" {
+                // Accept streams that are running, idle, paused, or creating
+                // Only reject destroyed/unlinked/error nodes
+                if state == "unlinked" || state == "error" {
                     continue;
                 }
 
-                let pid = props["application.process.id"]
+                // 2-Tier PID Resolution Chain:
+                // 1. Direct node application.process.id
+                // 2. Direct node pipewire.sec.pid
+                // 3. Client metadata via props["client.id"]
+                // 4. Client metadata via props["pulse.client.id"]
+                let mut pid = props["application.process.id"]
                     .as_u64()
+                    .or_else(|| props["pipewire.sec.pid"].as_u64())
                     .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
+                    .or_else(|| props["pipewire.sec.pid"].as_str().and_then(|s| s.parse::<u64>().ok()))
                     .unwrap_or(0) as u32;
+
+                let client_id_opt = props["client.id"]
+                    .as_u64()
+                    .or_else(|| props["pulse.client.id"].as_u64())
+                    .or_else(|| props["client.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
+                    .map(|id| id as u32);
+
+                let client_meta = client_id_opt.and_then(|cid| client_map.get(&cid));
+
+                if pid == 0 {
+                    if let Some(meta) = client_meta {
+                        pid = meta.pid;
+                    }
+                }
 
                 // Invariant: skip phantom internal nodes with no process ID (e.g. portal probes, pw-dump)
                 if pid == 0 {
@@ -90,18 +155,32 @@ impl PipeWireBroker {
                     continue;
                 }
 
-                let app_id = app_identity.app_id;
-                let binary = if !app_identity.binary_name.is_empty() {
-                    app_identity.binary_name
-                } else {
-                    props["application.process.binary"].as_str().unwrap_or("unknown").to_string()
-                };
+                let mut app_id = app_identity.app_id.clone();
+                let mut binary = app_identity.binary_name.clone();
+                let mut app_name = app_identity.display_name.clone();
 
-                let app_name = if !app_identity.display_name.is_empty() {
-                    app_identity.display_name
-                } else {
-                    props["application.name"].as_str().unwrap_or(&app_id).to_string()
-                };
+                if binary.is_empty() {
+                    binary = props["application.process.binary"]
+                        .as_str()
+                        .or_else(|| client_meta.map(|m| m.binary.as_str()))
+                        .unwrap_or("unknown")
+                        .to_string();
+                }
+
+                if app_name.is_empty() {
+                    app_name = props["application.name"]
+                        .as_str()
+                        .or_else(|| client_meta.map(|m| m.name.as_str()))
+                        .unwrap_or(&binary)
+                        .to_string();
+                }
+
+                if app_id.is_empty() || app_id == "unknown" {
+                    app_id = client_meta
+                        .map(|m| m.app_id.clone())
+                        .filter(|id| !id.is_empty())
+                        .unwrap_or_else(|| binary.clone());
+                }
 
                 streams.push(DetectedStream {
                     node_id,
