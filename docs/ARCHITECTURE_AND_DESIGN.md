@@ -170,3 +170,30 @@ The core crate includes an exhaustive 12-dimension edge case test suite (`tests/
 10. **Dimension 10**: ALSA & V4L2 anti-bypass hardware device protection.
 11. **Dimension 11**: SQLite WAL persistence and multi-thread concurrency.
 12. **Dimension 12**: Stream cut vs permanent deny and unblock recovery.
+13. **Dimension 13**: Dynamic hardware sensor probing and active OS user resolution.
+14. **Dimension 14**: Multi-sensor coexistence and no-cascade wipeout.
+15. **Dimension 15**: PipeWire client ID resolution and stream detection.
+16. **Dimension 16**: Compositor whitelisting and `/proc/<pid>/comm` fallback.
+17. **Dimension 17**: Anti-spoofing system manager path validation (rejecting `/tmp`, `/dev/shm`, `memfd:`, unlinked inodes).
+18. **Dimension 18**: Camera hardware auto-unblock and multi-camera hardware enumeration.
+19. **Dimension 19**: Universal 4-sensor reference counting ($N \to 0$) and post-session auto-killswitch.
+
+---
+
+## 7. Future Architectural Roadmap
+
+### 7.1 Per-App Outbound Network Firewall & eBPF Socket Interception (Android-Style Data Isolation)
+- **Objective**: Bring Android-style per-application network gating to the Linux desktop. Prevent unauthorized background telemetry, data leakage, and unconfined outbound connections from local binaries.
+- **Architectural Gating Mechanisms**:
+  1. **eBPF `cgroup/sock_ops` & `cgroup/skb`**:
+     - Attach eBPF programs to the root or desktop application cgroup hierarchy.
+     - Intercept socket connection attempts (`connect()` syscall) at layer 4 before any TCP SYN packet leaves the host network interface.
+  2. **Zero-Packet Leak Invariant**:
+     - Untrusted or previously unapproved applications have their SYN packets held or dropped while an asynchronous Slint prompt modal queries the user.
+     - Prompt displays target IP, reverse DNS hostname, destination port, and executable path.
+  3. **Permission Levels**:
+     - *Allow Once (Temporary)*: Grants socket creation lease bounded to the active PID session or 1-hour duration.
+     - *While Using App*: Allows outbound traffic while the application window is active and focused.
+     - *Always Allow / Deny*: Permanent policy written to SQLite database (`network_permissions` table).
+  4. **Per-App Bandwidth & Background Metering**:
+     - Optional per-app background data restriction mirroring Android mobile data toggles.
