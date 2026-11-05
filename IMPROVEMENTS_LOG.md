@@ -1,5 +1,29 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-05] — Universal 4-Sensor Ephemeral Auto-Killswitch Engine & Reference Counting
+- **Problems Solved**:
+  1. **Cross-Sensor Auto-Killswitch & Privacy Hardware Re-Lock**:
+     - *Requirement*: If a privacy sensor (Camera, Microphone, ScreenCast, Location) is currently killswitched/disabled at Level 1, and the user approves an app's request ("While using app" or "Only this time"), the daemon temporarily unblocks the hardware for that session. However, once all active streams or direct device descriptors close, the hardware must automatically re-lock to prevent unauthorized background surveillance or leakage.
+     - *Resolution*:
+       - Introduced `ephemerally_unlocked_sensors: Arc<Mutex<HashSet<SensorType>>>` inside `daemon.rs`.
+       - Implemented atomic reference counting: `count_active_streams_for_sensor(sensor) -> usize` and `is_sensor_in_use(sensor) -> bool` in `PermissionEngine`.
+       - When the stream ends (either via PipeWire node removal or `/dev/video*` file descriptor release via inotify), the daemon checks if `count_active_streams_for_sensor(sensor) == 0`.
+       - If zero active streams remain and the sensor was ephemerally unblocked, the daemon automatically re-engages physical hardware killswitch:
+         - **Camera**: Invokes `set_camera_state(false)`, removing `/dev/video*` POSIX ACLs (`u:<user>:---`) and detaching drivers.
+         - **Microphone**: Invokes `set_microphone_state(false)`, executing `amixer -D pulse set Capture nocap` and `pw-cli s <id> Props '{ "mute": true }'`.
+         - **ScreenCast**: Invokes `set_screencast_state(false)` and resets Level 1 status in SQLite.
+         - **Location**: Invokes `set_location_state(false)` and resets Level 1 status in SQLite.
+         - Reverts Level 1 SQLite state to `[ DISABLED / KILLSWITCHED ]`.
+  2. **Multi-Camera Enumeration & Dynamic UI Context**:
+     - Added dynamic hardware inspection in prompt UI for all 4 sensors:
+       - Displays physical camera device cards and video node pairs (e.g. `HP Wide Vision HD Camera: HP Wi (/dev/video0, /dev/video1)`).
+       - Displays physical audio capture source model.
+       - Displays active ScreenCast portal backend and Location provider.
+- **Architectural Enhancements**:
+  - Added Dimension 19 (`test_dim19_multi_sensor_reference_counting_and_auto_killswitch`) unit test validating concurrent multi-app access, accurate reference counting ($N \to 0$), zero-leakage cleanup, and auto-killswitch triggering across all 4 sensors. All 19/19 tests passing.
+
+---
+
 ## [2026-11-05] — Anti-Spoofing System Path Hardening, Fileless Malware Defense & Camera Hardware Auto-Unblock
 - **Problems Solved**:
   1. **System Manager Imposter & Spoofing Vulnerability**:

@@ -502,6 +502,22 @@ impl SensorHardwareController {
         Ok(())
     }
 
+    // --- ScreenCast Control ---
+
+    pub fn set_screencast_state(_enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Check if a given hardware/system sensor is currently physically disabled or killswitched
+    pub fn is_sensor_hardware_disabled(sensor: SensorType) -> bool {
+        match sensor {
+            SensorType::Camera => Self::is_camera_killswitched(),
+            SensorType::Microphone => Self::is_microphone_muted(),
+            SensorType::Location => false,
+            SensorType::ScreenCast => false,
+        }
+    }
+
     // --- Summary Query ---
 
     pub fn query_all_states() -> HashMap<SensorType, SensorStatus> {

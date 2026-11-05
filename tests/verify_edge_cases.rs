@@ -779,4 +779,78 @@ fn test_dim18_camera_hardware_auto_unblock_and_multi_camera_probing() {
     }
 }
 
+#[test]
+fn test_dim19_multi_sensor_reference_counting_and_auto_killswitch() {
+    use dgpl_permission_manager_core::PermissionEngine;
+    use dgpl_permission_manager_core::ledger::PermissionLedger;
+    use dgpl_permission_manager_core::types::SensorType;
 
+    let tmp_file = NamedTempFile::new().unwrap();
+    let ledger = PermissionLedger::load_from_path(tmp_file.path());
+    let engine = PermissionEngine::from_ledger(ledger);
+
+    let my_pid = std::process::id();
+
+    // 1. Initial State: No streams active
+    assert_eq!(engine.is_sensor_in_use(SensorType::Camera), false);
+    assert_eq!(engine.is_sensor_in_use(SensorType::Microphone), false);
+    assert_eq!(engine.is_sensor_in_use(SensorType::ScreenCast), false);
+    assert_eq!(engine.is_sensor_in_use(SensorType::Location), false);
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Camera), 0);
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Microphone), 0);
+    assert!(engine.get_active_sensors().is_empty());
+
+    // 2. Stream 1 starts for Camera
+    let _s1 = engine.record_stream_start(1001, my_pid, SensorType::Camera, "While using app");
+    assert!(engine.is_sensor_in_use(SensorType::Camera));
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Camera), 1);
+    assert_eq!(engine.get_active_sensors().len(), 1);
+    assert!(engine.get_active_sensors().contains(&SensorType::Camera));
+
+    // 3. Stream 2 starts concurrently for Camera (Multi-app access)
+    let _s2 = engine.record_stream_start(1002, my_pid, SensorType::Camera, "Only this time");
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Camera), 2);
+
+    // 4. Stream 3 starts for Microphone
+    let _s3 = engine.record_stream_start(2001, my_pid, SensorType::Microphone, "While using app");
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Microphone), 1);
+    let active_sensors = engine.get_active_sensors();
+    assert_eq!(active_sensors.len(), 2);
+    assert!(active_sensors.contains(&SensorType::Camera));
+    assert!(active_sensors.contains(&SensorType::Microphone));
+    assert!(!active_sensors.contains(&SensorType::ScreenCast));
+
+    // 5. First Camera stream ends -> Camera still in use by Stream 2 (refcount = 1)
+    let ended1 = engine.record_stream_end(1001);
+    assert!(ended1.is_some());
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Camera), 1);
+    assert!(engine.is_sensor_in_use(SensorType::Camera));
+
+    // 6. Second Camera stream ends -> Refcount reaches 0 (Auto-Killswitch Trigger Invariant!)
+    let ended2 = engine.record_stream_end(1002);
+    assert!(ended2.is_some());
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Camera), 0);
+    assert_eq!(engine.is_sensor_in_use(SensorType::Camera), false);
+
+    // Microphone is still active
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Microphone), 1);
+    assert!(engine.is_sensor_in_use(SensorType::Microphone));
+
+    // 7. Microphone stream ends -> Refcount reaches 0 (Auto-Killswitch Trigger Invariant!)
+    let ended3 = engine.record_stream_end(2001);
+    assert!(ended3.is_some());
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Microphone), 0);
+    assert_eq!(engine.is_sensor_in_use(SensorType::Microphone), false);
+    assert!(engine.get_active_sensors().is_empty());
+
+    // 8. ScreenCast & Location zero-leakage check
+    let _s4 = engine.record_stream_start(3001, my_pid, SensorType::ScreenCast, "Portal");
+    let _s5 = engine.record_stream_start(4001, my_pid, SensorType::Location, "Geoclue");
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::ScreenCast), 1);
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Location), 1);
+    engine.record_stream_end(3001);
+    engine.record_stream_end(4001);
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::ScreenCast), 0);
+    assert_eq!(engine.count_active_streams_for_sensor(SensorType::Location), 0);
+    assert!(engine.get_active_sensors().is_empty());
+}

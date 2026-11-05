@@ -37,6 +37,13 @@ impl PermissionEngine {
         Self { ledger, lifecycle, active_streams }
     }
 
+    pub fn from_ledger(ledger: PermissionLedger) -> Self {
+        let ledger = Arc::new(Mutex::new(ledger));
+        let lifecycle = Arc::new(ProcessLifecycleTracker::new());
+        let active_streams = Arc::new(Mutex::new(HashMap::new()));
+        Self { ledger, lifecycle, active_streams }
+    }
+
     /// Empirically probe physical privacy sensor hardware across the host
     pub fn probe_sensor_hardware(&self) -> SensorHardwareProfile {
         SensorHardwareController::probe_sensor_hardware()
@@ -124,7 +131,7 @@ impl PermissionEngine {
             SensorType::Camera => SensorHardwareController::set_camera_state(enabled)?,
             SensorType::Microphone => SensorHardwareController::set_microphone_state(enabled)?,
             SensorType::Location => SensorHardwareController::set_location_state(enabled)?,
-            SensorType::ScreenCast => {}
+            SensorType::ScreenCast => SensorHardwareController::set_screencast_state(enabled)?,
         }
 
         let mut ledger = self.ledger.lock().unwrap();
@@ -155,7 +162,7 @@ impl PermissionEngine {
             SensorType::Camera => SensorHardwareController::set_camera_state(enabled)?,
             SensorType::Microphone => SensorHardwareController::set_microphone_state(enabled)?,
             SensorType::Location => SensorHardwareController::set_location_state(enabled)?,
-            SensorType::ScreenCast => {}
+            SensorType::ScreenCast => SensorHardwareController::set_screencast_state(enabled)?,
         }
 
         let mut ledger = self.ledger.lock().unwrap();
@@ -210,6 +217,24 @@ impl PermissionEngine {
     pub fn get_history(&self, limit: usize) -> Vec<SensorUsageRecord> {
         let ledger = self.ledger.lock().unwrap();
         ledger.list_usage_history(limit)
+    }
+
+    /// Check if any active stream or direct device is currently accessing the requested sensor
+    pub fn is_sensor_in_use(&self, sensor: SensorType) -> bool {
+        let streams = self.active_streams.lock().unwrap();
+        streams.values().any(|s| s.sensor == sensor)
+    }
+
+    /// Count how many concurrent applications or streams are using the requested sensor
+    pub fn count_active_streams_for_sensor(&self, sensor: SensorType) -> usize {
+        let streams = self.active_streams.lock().unwrap();
+        streams.values().filter(|s| s.sensor == sensor).count()
+    }
+
+    /// Retrieve the set of all sensors currently in active use across the system
+    pub fn get_active_sensors(&self) -> std::collections::HashSet<SensorType> {
+        let streams = self.active_streams.lock().unwrap();
+        streams.values().map(|s| s.sensor).collect()
     }
 
     pub fn get_privacy_dot_active(&self) -> (bool, Vec<ActiveStreamInfo>) {
