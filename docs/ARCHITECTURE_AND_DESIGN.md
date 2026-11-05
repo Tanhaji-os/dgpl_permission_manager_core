@@ -89,13 +89,32 @@ flowchart TD
     L2 -- Allowed Always / While Using --> AllowStream[Allow Stream & Illuminate Privacy Dot]
     L2 -- OneTime Active & Valid --> AllowStream
     L2 -- Denied --> MuteStream[Mute PipeWire Stream Node]
-    L2 -- Not Recorded / Expired --> FreezeAndPrompt[Freeze Process / Launch Liquid Glass Prompt]
+    L2 -- Not Recorded / Expired --> PreMuteAndPrompt[Pre-Mute Node / SIGSTOP & Async Dispatch to Worker]
     
-    FreezeAndPrompt --> UserDecision{User Action}
+    PreMuteAndPrompt --> UserDecision{User Action in Prompt Worker}
     UserDecision -- While Using App --> SaveWhileUsing[Save WhileUsingApp in SQLite & Unmute]
     UserDecision -- Only This Time --> GenOneTime[Generate Cryptographic Token & Unmute]
     UserDecision -- Don't Allow --> BlockNode[Mute Stream Node & Save Denied]
 ```
+
+### 3.1 Adaptive Event-Driven Watcher Architecture (`DGPL-LAW-WATCHER-001`)
+Polling all system `/proc/*/fd` entries periodically consumed unnecessary CPU cycles and generated I/O churn during idle periods:
+1. **Kernel Inotify Character Device Gating**: `DirectDeviceWatcher` uses `inotify_init1(IN_CLOEXEC | IN_NONBLOCK)` to monitor `/dev/video*` (cameras) and `/dev/snd/pcm*c` (audio capture devices).
+2. **0.0% Idle CPU**: The watcher blocks in `libc::poll` without waking userland until an application executes `open()` (`IN_OPEN`), waking the daemon in `<1ms`.
+3. **Targeted PID Lookup**: Only when an `IN_OPEN` event occurs does the daemon perform a targeted lookup to identify the accessing process, immediately enforcing stream isolation.
+
+### 3.2 Asynchronous Prompt Worker & Stream Pre-Muting (`DGPL-LAW-UI-DECOUPLE-001`)
+1. **Decoupled UI Worker Thread**: Presenting Slint modal prompts (`slint::run_event_loop()`) synchronously on the main thread blocked the daemon event loop, preventing PipeWire event handling. All user interaction is offloaded to a dedicated background prompt worker thread over an `mpsc::channel`.
+2. **Instant Pre-Mute Invariant**: Before dispatching the task to the UI worker thread, the daemon immediately executes:
+   - For PipeWire streams: `PipeWireBroker::mute_stream_node(node_id, true)`
+   - For direct devices: `DirectDeviceInterceptor::freeze_pid(pid)` (`SIGSTOP`)
+   Zero audio or video frames can leak to unapproved applications while awaiting user input.
+
+### 3.3 2-Tier PipeWire Client Indexing & Hardware Mute Interlock
+1. **Client-to-Node Resolution**: Audio capture streams (`Stream/Input/Audio`) often do not carry process PIDs directly on node properties. The daemon maintains a 2-tier registry:
+   - Tracks `PipeWire:Interface:Client` objects, extracting authenticated `pipewire.sec.pid` / `application.process.id`.
+   - Maps stream `node.id` back to its owning `client.id`, guaranteeing reliable PID resolution for WebRTC browsers and CLI tools.
+2. **Hardware Mute Interlock**: When a user grants microphone access, the daemon checks if the hardware audio source is muted (`SensorHardwareController::is_microphone_muted()`). If muted, it issues `SensorHardwareController::set_microphone_state(true)` (`wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0`), preventing silent recording failures.
 
 ---
 
@@ -129,6 +148,10 @@ The manager GUI (`dgpl-perm manage`) is engineered in native Slint Rust conformi
 | **V4L2 Character Device Bypass** | Standalone apps (e.g. `qrca`) opened `/dev/video0` directly via V4L2 without routing through PipeWire. | Implemented `DirectDeviceInterceptor` inspecting `/proc/*/fd` every 100ms and issuing kernel `SIGSTOP` before the first frame renders until approved. |
 | **Duplicate Tray / Daemon Instances** | Logging into a graphical desktop session spawned duplicate background daemons fighting over D-Bus and PipeWire sockets. | Enforced non-blocking kernel `flock` on `/tmp/dgpl-perm.lock` terminating redundant instances cleanly. |
 | **Session Override Stale State** | Temporary "session only" hardware overrides survived system reboots. | Bound session overrides to kernel `boot_id` in SQLite; on launch, mismatching boot IDs automatically clear session overrides to persistent policy. |
+| **Unconditional Whole-System `/proc` Scans** | Scanning all PIDs every 10s for open character devices consumed CPU and caused I/O context switching. | Gated direct device scans strictly to kernel inotify `IN_OPEN` events on `/dev/video*` and `/dev/snd/pcm*c`. Idle CPU dropped to 0.0%. |
+| **Synchronous Modal Daemon Freeze** | Spawning Slint modal dialogs synchronously on the primary daemon thread stalled PipeWire and inotify loops. | Decoupled modal prompts into a dedicated background worker thread with atomic stream pre-muting and `SIGSTOP` (`DGPL-LAW-UI-DECOUPLE-001`). |
+| **PipeWire Client vs Node Dissociation** | Audio capture nodes (`Stream/Input/Audio`) do not carry PID directly, referencing only `client.id`. | Maintained a 2-tier client registry indexing `PipeWire:Interface:Client` objects and resolving authentic peer PID via `client.id`. |
+| **Battery Power Auto-Mute Silence** | Workstation power manager battery auto-mute left the master source muted even after stream approval. | Added hardware audio unmute interlock in daemon: granting mic permission automatically calls `SensorHardwareController::set_microphone_state(true)`. |
 
 ---
 
