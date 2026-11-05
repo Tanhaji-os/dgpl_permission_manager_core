@@ -357,7 +357,29 @@ impl AppIdentity {
     pub fn from_query(query: &str) -> Self {
         let clean_query = query.trim();
 
-        // 1. If query is already an explicit App ID (contains '.' or starts with 'bin:')
+        // 1. If query is an absolute path on filesystem (e.g. /usr/bin/python3.14 or /tmp/malware)
+        if clean_query.starts_with('/') {
+            let path = std::path::Path::new(clean_query);
+            let binary_name = path
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| clean_query.to_string());
+            let app_id = format!("bin:{}", clean_query);
+            let display_name = format_display_name(&app_id, &binary_name);
+            return Self {
+                app_id,
+                display_name,
+                binary_name,
+                exe_path: clean_query.to_string(),
+                sha256: String::new(),
+                pid: 0,
+                cmdline: clean_query.to_string(),
+                is_fileless_or_unlinked: false,
+                is_suspicious_location: clean_query.starts_with("/tmp") || clean_query.starts_with("/dev/shm"),
+            };
+        }
+
+        // 2. If query is already an explicit App ID (contains '.' or starts with 'bin:')
         if clean_query.contains('.') || clean_query.starts_with("bin:") {
             let app_id = clean_query.to_string();
             let binary_name = app_id

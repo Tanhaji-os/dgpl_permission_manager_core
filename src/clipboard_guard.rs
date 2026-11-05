@@ -255,6 +255,7 @@ pub struct ClipboardGuard {
     active_timer: Arc<Mutex<Option<ActiveWipeTimer>>>,
     last_known_hash: Arc<Mutex<String>>,
     timeout_secs: Arc<AtomicU64>,
+    engine: Option<crate::PermissionEngine>,
 }
 
 impl ClipboardGuard {
@@ -268,14 +269,33 @@ impl ClipboardGuard {
             active_timer: Arc::new(Mutex::new(None)),
             last_known_hash: Arc::new(Mutex::new(String::new())),
             timeout_secs: Arc::new(AtomicU64::new(secs)),
+            engine: None,
+        }
+    }
+
+    pub fn with_engine(engine: crate::PermissionEngine) -> Self {
+        let secs = engine.get_clipboard_auto_wipe_secs();
+        Self {
+            scanner: SensitiveScanner::new(),
+            active_timer: Arc::new(Mutex::new(None)),
+            last_known_hash: Arc::new(Mutex::new(String::new())),
+            timeout_secs: Arc::new(AtomicU64::new(secs)),
+            engine: Some(engine),
         }
     }
 
     pub fn get_timeout_secs(&self) -> u64 {
-        self.timeout_secs.load(Ordering::Relaxed)
+        if let Some(ref e) = self.engine {
+            e.get_clipboard_auto_wipe_secs()
+        } else {
+            self.timeout_secs.load(Ordering::Relaxed)
+        }
     }
 
     pub fn set_timeout_secs(&self, secs: u64) {
+        if let Some(ref e) = self.engine {
+            let _ = e.set_clipboard_auto_wipe_secs(secs);
+        }
         self.timeout_secs.store(secs, Ordering::Relaxed);
         if let Ok(mut guard) = self.active_timer.lock() {
             if let Some(ref mut timer) = *guard {
@@ -323,6 +343,7 @@ impl ClipboardGuard {
             }
 
             let dur_str = format_duration_friendly(timeout);
+            println!("🔒 Sensitive Data Detected: [{}] copied to clipboard. Auto-wipe scheduled in {}.", finding.category, dur_str);
             // Desktop notification alerting user
             let _ = Command::new("notify-send")
                 .args([
@@ -337,6 +358,7 @@ impl ClipboardGuard {
             // Edge Case 1: Normal text copied. Cancel any pending wipe timer!
             let mut guard = self.active_timer.lock().unwrap();
             if guard.is_some() {
+                println!("🔓 Harmless text copied to clipboard. Pending sensitive auto-wipe timer disarmed.");
                 *guard = None;
             }
         }
@@ -367,6 +389,7 @@ impl ClipboardGuard {
                 if cur_hash == expected_hash {
                     wipe_clipboard();
                     let dur_str = format_duration_friendly(timeout);
+                    println!("🔒 Sensitive Data Auto-Wiped: [{}] cleared from clipboard buffer & Klipper history after {}.", category, dur_str);
                     let _ = Command::new("notify-send")
                         .args([
                             "-a", "DGPL Privacy Guard",
