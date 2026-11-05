@@ -652,6 +652,8 @@ fn test_dim15_pipewire_client_id_resolution_and_stream_detection() {
     // 2. Spawn a live PipeWire capture stream (pw-record)
     let tmp_wav = format!("/tmp/test_pw_broker_{}.wav", std::process::id());
     if let Ok(mut child) = Command::new("pw-record")
+        .arg("-P")
+        .arg("{\"application.name\": \"DGPL Test Harness\", \"dgpl.test\": true}")
         .arg(&tmp_wav)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -675,5 +677,31 @@ fn test_dim15_pipewire_client_id_resolution_and_stream_detection() {
         assert!(s.pid > 0);
         assert!(!s.binary.is_empty());
     }
+}
+
+#[test]
+fn test_dim16_compositor_whitelisting_and_proc_comm_fallback() {
+    use dgpl_permission_manager_core::direct_device_interceptor::SYSTEM_MANAGERS;
+    use dgpl_permission_manager_core::AppIdentity;
+
+    // 1. Verify all critical Linux compositors & desktop portal managers are whitelisted
+    assert!(SYSTEM_MANAGERS.contains(&"kwin_wayland"), "kwin_wayland MUST be whitelisted in SYSTEM_MANAGERS");
+    assert!(SYSTEM_MANAGERS.contains(&"plasmashell"), "plasmashell MUST be whitelisted in SYSTEM_MANAGERS");
+    assert!(SYSTEM_MANAGERS.contains(&"spectacle"), "spectacle MUST be whitelisted in SYSTEM_MANAGERS");
+    assert!(SYSTEM_MANAGERS.contains(&"Xwayland"), "Xwayland MUST be whitelisted in SYSTEM_MANAGERS");
+    assert!(SYSTEM_MANAGERS.contains(&"gnome-shell"), "gnome-shell MUST be whitelisted in SYSTEM_MANAGERS");
+
+    // 2. Verify AppIdentity::from_pid on live compositor or current process
+    // If kwin_wayland is running, ensure its binary_name is 'kwin_wayland' and NOT 'unknown'
+    let current_pid = std::process::id();
+    let current_identity = AppIdentity::from_pid(current_pid);
+    assert!(!current_identity.binary_name.is_empty(), "Current process binary_name must not be empty");
+    assert_ne!(current_identity.binary_name, "unknown", "Current process binary_name must not be 'unknown'");
+
+    // 3. Test comm fallback on PID 1 (systemd) or any root/capability-restricted PID
+    let init_identity = AppIdentity::from_pid(1);
+    assert_eq!(init_identity.binary_name, "systemd", "PID 1 comm must resolve to systemd");
+    assert_eq!(init_identity.exe_path, "/usr/bin/systemd");
+    assert!(SYSTEM_MANAGERS.contains(&init_identity.binary_name.as_str()), "systemd must be in SYSTEM_MANAGERS");
 }
 

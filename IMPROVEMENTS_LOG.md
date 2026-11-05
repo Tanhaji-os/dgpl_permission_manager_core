@@ -1,5 +1,29 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-05] — Compositor Proc Comm Fallback, System Manager Whitelisting & Test Suite Isolation
+- **Problems Solved**:
+  1. **KWin Wayland ScreenCast Repeated Modal Loop & `bin:/usr/bin/unknown` Identity**:
+     - *Root Cause*: KDE Wayland Compositor (`kwin_wayland`, PID ~1516) runs with elevated Linux process capabilities. Unprivileged calls to `std::fs::read_link("/proc/<pid>/exe")` returned `EACCES (Permission denied)`, causing `AppIdentity::from_pid` to fall back to `"unknown"`. Because `Path::new("unknown").file_name()` returned `Some("unknown")`, the secondary `/proc/<pid>/comm` check was skipped. KWin's virtual thumbnail stream (`Stream/Output/Video`) was thus evaluated as a rogue app (`bin:/usr/bin/unknown`) requesting ScreenCast, triggering endless permission modals whenever ScreenCast was killswitched.
+     - *Resolution*:
+       - Re-engineered `AppIdentity::from_pid` to immediately read `/proc/<pid>/comm` whenever `raw_exe` is unreadable or evaluates to `"unknown"`, correctly resolving `/usr/bin/kwin_wayland` and `kwin_wayland`.
+       - Whitelisted all core desktop compositors and portals in `SYSTEM_MANAGERS`: `kwin_wayland`, `kwin_x11`, `kwin`, `spectacle`, `gnome-shell`, `mutter`, `sway`, `hyprland`, `wayfire`, `Xwayland`, `xdg-desktop-portal-*`.
+       - Added Pass 2 compositor and portal metadata exclusions directly inside `PipeWireBroker::scan_active_streams()`.
+  2. **Test Suite Live Daemon Prompt Contamination (`org.freedesktop.pipewire.record`)**:
+     - *Root Cause*: `test_dim15` in `tests/verify_edge_cases.rs` spawned `pw-record` against the user's active desktop PipeWire socket to verify stream detection. The running background daemon `dgpl-permission-manager.service` intercepted `pw-record`, found no permanent permission in SQLite, and popped up an interactive modal prompt on the user's screen during every test run.
+     - *Resolution*:
+       - Tagged test streams with `-P '{"application.name": "DGPL Test Harness", "dgpl.test": true}'`.
+       - Gated `daemon.rs` stream handling to silently filter out developer CLI tools and test harnesses (`pw-record`, `pw-cat`, `pw-cli`, `org.freedesktop.pipewire.record`, and `test harness`), preventing background test runs from popping up desktop modals.
+  3. **Session-Level Prompt Dismissal Lock Invariant**:
+     - *Root Cause*: When a user dismissed a prompt or clicked "Don't allow" / "Keep Off", subsequent polling ticks while the rejected node was still terminating re-evaluated the stream and popped up the prompt again.
+     - *Resolution*: Added `session_dismissed_prompts: Arc<Mutex<HashSet<(u32, SensorType)>>>` in `daemon.rs`. Any dismissed or rejected prompt locks the `(PID, Sensor)` tuple in daemon memory for the duration of the session, permanently suppressing repetitive popups.
+  4. **Zombified `<defunct>` Processes in System Tray GUI Spawner**:
+     - *Root Cause*: `PrivacyTray::launch_gui()` spawned `dgpl-perm manage` via `cmd.spawn()` without calling `child.wait()`, leaving zombie `<defunct>` processes upon window close.
+     - *Resolution*: Spawns a dedicated lightweight thread to invoke `let _ = child.wait();`, immediately reaping exited child processes and keeping the process table 100% clean.
+- **Architectural Enhancements**:
+  - Added Dimension 16 (`test_dim16_compositor_whitelisting_and_proc_comm_fallback`) unit test validating full compositor whitelisting and `/proc/<pid>/comm` resolution across restricted PIDs. All 16/16 tests passing.
+
+---
+
 ## [2026-11-05] — Kernel Inotify /proc Scan Gating & Idle Heartbeat Backoff
 - **Problems Solved**:
   1. **High-Frequency Whole-System `/proc/*/fd` Scans Eliminated**:

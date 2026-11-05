@@ -95,65 +95,76 @@ impl PipeWireBroker {
             } else if media_class == "Stream/Input/Video" {
                 Some(SensorType::Camera)
             } else if media_class == "Stream/Output/Video" {
-                let app_name = props["application.name"].as_str().unwrap_or("").to_lowercase();
-                let binary = props["application.process.binary"].as_str().unwrap_or("").to_lowercase();
-                if app_name == "plasmashell" || binary == "plasmashell" || app_name.contains("kwin") || binary.contains("kwin") {
-                    None
-                } else {
-                    Some(SensorType::ScreenCast)
-                }
+                Some(SensorType::ScreenCast)
             } else {
                 None
             };
 
-            if let Some(sensor) = sensor_opt {
-                let node_id = item["id"].as_u64().unwrap_or(0) as u32;
-                let state = item["info"]["state"].as_str().unwrap_or("unknown").to_string();
+            let sensor = match sensor_opt {
+                Some(s) => s,
+                None => continue,
+            };
 
-                // Accept streams that are running, idle, paused, or creating
-                // Only reject destroyed/unlinked/error nodes
-                if state == "unlinked" || state == "error" {
-                    continue;
+            let node_id = item["id"].as_u64().unwrap_or(0) as u32;
+            let state = item["info"]["state"].as_str().unwrap_or("unknown").to_string();
+
+            // Accept streams that are running, idle, paused, or creating
+            // Only reject destroyed/unlinked/error nodes
+            if state == "unlinked" || state == "error" {
+                continue;
+            }
+
+            // 2-Tier PID Resolution Chain:
+            // 1. Direct node application.process.id
+            // 2. Direct node pipewire.sec.pid
+            // 3. Client metadata via props["client.id"]
+            // 4. Client metadata via props["pulse.client.id"]
+            let mut pid = props["application.process.id"]
+                .as_u64()
+                .or_else(|| props["pipewire.sec.pid"].as_u64())
+                .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
+                .or_else(|| props["pipewire.sec.pid"].as_str().and_then(|s| s.parse::<u64>().ok()))
+                .unwrap_or(0) as u32;
+
+            let client_id_opt = props["client.id"]
+                .as_u64()
+                .or_else(|| props["pulse.client.id"].as_u64())
+                .or_else(|| props["client.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
+                .map(|id| id as u32);
+
+            let client_meta = client_id_opt.and_then(|cid| client_map.get(&cid));
+
+            if pid == 0 {
+                if let Some(meta) = client_meta {
+                    pid = meta.pid;
                 }
+            }
 
-                // 2-Tier PID Resolution Chain:
-                // 1. Direct node application.process.id
-                // 2. Direct node pipewire.sec.pid
-                // 3. Client metadata via props["client.id"]
-                // 4. Client metadata via props["pulse.client.id"]
-                let mut pid = props["application.process.id"]
-                    .as_u64()
-                    .or_else(|| props["pipewire.sec.pid"].as_u64())
-                    .or_else(|| props["application.process.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
-                    .or_else(|| props["pipewire.sec.pid"].as_str().and_then(|s| s.parse::<u64>().ok()))
-                    .unwrap_or(0) as u32;
+            // Invariant: skip phantom internal nodes with no process ID (e.g. portal probes, pw-dump)
+            if pid == 0 {
+                continue;
+            }
 
-                let client_id_opt = props["client.id"]
-                    .as_u64()
-                    .or_else(|| props["pulse.client.id"].as_u64())
-                    .or_else(|| props["client.id"].as_str().and_then(|s| s.parse::<u64>().ok()))
-                    .map(|id| id as u32);
+            let app_identity = AppIdentity::from_pid(pid);
+            let binary_lower = app_identity.binary_name.to_lowercase();
+            let client_bin_lower = client_meta.map(|m| m.binary.to_lowercase()).unwrap_or_default();
+            let client_name_lower = client_meta.map(|m| m.name.to_lowercase()).unwrap_or_default();
+            let node_name_lower = props["node.name"].as_str().unwrap_or("").to_lowercase();
+            let app_name_prop_lower = props["application.name"].as_str().unwrap_or("").to_lowercase();
 
-                let client_meta = client_id_opt.and_then(|cid| client_map.get(&cid));
-
-                if pid == 0 {
-                    if let Some(meta) = client_meta {
-                        pid = meta.pid;
-                    }
-                }
-
-                // Invariant: skip phantom internal nodes with no process ID (e.g. portal probes, pw-dump)
-                if pid == 0 {
-                    continue;
-                }
-
-                let app_identity = AppIdentity::from_pid(pid);
-                let binary_lower = app_identity.binary_name.to_lowercase();
-                if crate::direct_device_interceptor::SYSTEM_MANAGERS.contains(&binary_lower.as_str())
-                    || binary_lower.starts_with("xdg-desktop-portal")
-                {
-                    continue;
-                }
+            // Comprehensive system manager & desktop compositor exclusion:
+            if crate::direct_device_interceptor::SYSTEM_MANAGERS.contains(&binary_lower.as_str())
+                || crate::direct_device_interceptor::SYSTEM_MANAGERS.contains(&client_bin_lower.as_str())
+                || binary_lower.starts_with("xdg-desktop-portal")
+                || client_bin_lower.starts_with("xdg-desktop-portal")
+                || client_name_lower.contains("kwin")
+                || client_name_lower.contains("plasmashell")
+                || app_name_prop_lower.contains("kwin")
+                || app_name_prop_lower.contains("plasmashell")
+                || node_name_lower.contains("kwin")
+            {
+                continue;
+            }
 
                 let mut app_id = app_identity.app_id.clone();
                 let mut binary = app_identity.binary_name.clone();
@@ -193,7 +204,6 @@ impl PipeWireBroker {
                     state,
                 });
             }
-        }
 
         streams
     }

@@ -267,18 +267,25 @@ pub struct AppIdentity {
 
 impl AppIdentity {
     pub fn from_pid(pid: u32) -> Self {
-        let exe_path = std::fs::read_link(format!("/proc/{}/exe", pid))
+        let raw_exe = std::fs::read_link(format!("/proc/{}/exe", pid))
             .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|_| "unknown".to_string());
+            .unwrap_or_default();
 
-        let binary_name = Path::new(&exe_path)
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| {
-                std::fs::read_to_string(format!("/proc/{}/comm", pid))
-                    .map(|c| c.trim().to_string())
-                    .unwrap_or_else(|_| format!("pid_{}", pid))
-            });
+        let comm = std::fs::read_to_string(format!("/proc/{}/comm", pid))
+            .map(|c| c.trim().to_string())
+            .unwrap_or_default();
+
+        let (exe_path, binary_name) = if !raw_exe.is_empty() && raw_exe != "unknown" {
+            let bin = Path::new(&raw_exe)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| if !comm.is_empty() { comm.clone() } else { format!("pid_{}", pid) });
+            (raw_exe, bin)
+        } else if !comm.is_empty() {
+            (format!("/usr/bin/{}", comm), comm.clone())
+        } else {
+            ("unknown".to_string(), format!("pid_{}", pid))
+        };
 
         let cmdline = std::fs::read(format!("/proc/{}/cmdline", pid))
             .map(|bytes| {
