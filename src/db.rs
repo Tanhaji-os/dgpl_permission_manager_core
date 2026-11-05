@@ -508,6 +508,55 @@ impl DatabaseManager {
         Ok(changes)
     }
 
+    pub fn deny_all_permissions(&self, app_id: &str) -> SqlResult<()> {
+        let conn = self.open_connection()?;
+        let key = app_id.to_lowercase();
+        let sensors = [
+            SensorType::Camera,
+            SensorType::Microphone,
+            SensorType::Location,
+            SensorType::ScreenCast,
+            SensorType::Storage,
+        ];
+        let now = Local::now().timestamp();
+        for s in &sensors {
+            conn.execute(
+                "INSERT INTO permissions (app_id, sensor, state_type, token, granted_at, expires_at)
+                 VALUES (?1, ?2, 'Denied', NULL, ?3, NULL)
+                 ON CONFLICT(app_id, sensor) DO UPDATE SET
+                    state_type = 'Denied',
+                    token = NULL,
+                    granted_at = ?3,
+                    expires_at = NULL",
+                params![key, s.as_str(), now],
+            )?;
+        }
+        self.log_event_conn(&conn, &key, &key, "app", 0, SensorType::Microphone, "Denied All Permissions")?;
+        Ok(())
+    }
+
+    pub fn reset_all_permissions(&self, app_id: &str) -> SqlResult<usize> {
+        let conn = self.open_connection()?;
+        let key = app_id.to_lowercase();
+        let changes = conn.execute(
+            "DELETE FROM permissions WHERE app_id = ?1",
+            params![key],
+        )?;
+        self.log_event_conn(&conn, &key, &key, "app", 0, SensorType::Microphone, "Reset All Permissions to Default Ask")?;
+        Ok(changes)
+    }
+
+    pub fn remove_app(&self, app_id: &str) -> SqlResult<bool> {
+        let conn = self.open_connection()?;
+        let key = app_id.to_lowercase();
+        conn.execute("DELETE FROM permissions WHERE app_id = ?1", params![key])?;
+        conn.execute("DELETE FROM last_used WHERE app_id = ?1", params![key])?;
+        conn.execute("DELETE FROM usage_history WHERE app_id = ?1", params![key])?;
+        let changes = conn.execute("DELETE FROM apps WHERE app_id = ?1", params![key])?;
+        self.log_event_conn(&conn, &key, &key, "app", 0, SensorType::Microphone, "Removed App from Ledger")?;
+        Ok(changes > 0)
+    }
+
     // --- Stream Lifecycle & Usage History ---
 
     pub fn record_sensor_stream_start(

@@ -316,6 +316,21 @@ impl PermissionEngine {
         let is_active = !list.is_empty();
         (is_active, list)
     }
+
+    pub fn deny_all_permissions(&self, app_id: &str) -> Result<(), String> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.deny_all_permissions(app_id).map_err(|e| e.to_string())
+    }
+
+    pub fn reset_all_permissions(&self, app_id: &str) -> Result<usize, String> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.reset_all_permissions(app_id).map_err(|e| e.to_string())
+    }
+
+    pub fn remove_app(&self, app_id: &str) -> Result<bool, String> {
+        let mut ledger = self.ledger.lock().unwrap();
+        ledger.remove_app(app_id).map_err(|e| e.to_string())
+    }
 }
 
 impl Default for PermissionEngine {

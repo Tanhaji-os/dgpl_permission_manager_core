@@ -1094,3 +1094,78 @@ fn test_dimension_21_scoped_storage_and_dotfile_defense() {
     assert!(ledger.grant_permission(&app, SensorType::Storage, PermissionState::Denied).is_ok());
     assert_eq!(ledger.get_permission(&app.app_id, SensorType::Storage), PermissionState::Denied);
 }
+
+#[test]
+fn test_dimension_22_search_quick_actions_bulk_deny_and_app_revocation() {
+    use dgpl_permission_manager_core::types::{AppIdentity, PermissionState, SensorType};
+    use dgpl_permission_manager_core::ledger::PermissionLedger;
+
+    let db_path = tempfile::NamedTempFile::new().unwrap().into_temp_path().to_path_buf();
+    let mut ledger = PermissionLedger::load_from_path(&db_path);
+
+    let app = AppIdentity {
+        app_id: "com.test.quickactions".to_string(),
+        display_name: "Quick Action Target".to_string(),
+        binary_name: "target-bin".to_string(),
+        exe_path: "/usr/bin/target-bin".to_string(),
+        sha256: "targetsha256".to_string(),
+        pid: 7777,
+        ..Default::default()
+    };
+
+    // 1. Initial State: Register app with Allowed mic
+    assert!(ledger.grant_permission(&app, SensorType::Microphone, PermissionState::WhileUsingApp).is_ok());
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Microphone), PermissionState::WhileUsingApp);
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Camera), PermissionState::AskEveryTime);
+
+    // 2. Quick Action 1: Bulk Deny All Permissions
+    assert!(ledger.deny_all_permissions(&app.app_id).is_ok());
+    for s in &[
+        SensorType::Camera,
+        SensorType::Microphone,
+        SensorType::Location,
+        SensorType::ScreenCast,
+        SensorType::Storage,
+    ] {
+        assert_eq!(
+            ledger.get_permission(&app.app_id, *s),
+            PermissionState::Denied,
+            "Sensor {} must be denied by bulk deny_all",
+            s
+        );
+    }
+
+    // 3. Quick Action 2: Reset All to Ask Every Time
+    let reset_count = ledger.reset_all_permissions(&app.app_id).unwrap();
+    assert_eq!(reset_count, 5, "Must remove all 5 sensor permission records");
+    for s in &[
+        SensorType::Camera,
+        SensorType::Microphone,
+        SensorType::Location,
+        SensorType::ScreenCast,
+        SensorType::Storage,
+    ] {
+        assert_eq!(
+            ledger.get_permission(&app.app_id, *s),
+            PermissionState::AskEveryTime,
+            "Sensor {} must revert to AskEveryTime after reset",
+            s
+        );
+    }
+
+    // 4. Quick Action 3: Complete App Revocation / Removal from Ledger
+    let app_list_before = ledger.list_apps();
+    assert!(app_list_before.iter().any(|(_, r)| r.app_id == app.app_id));
+
+    let removed = ledger.remove_app(&app.app_id).unwrap();
+    assert!(removed, "App must be reported as removed");
+
+    let app_list_after = ledger.list_apps();
+    assert!(!app_list_after.iter().any(|(_, r)| r.app_id == app.app_id), "App must no longer exist in ledger");
+
+    // 5. Query Edge Case: Absolute Filesystem Path Resolution
+    let bin_query = AppIdentity::from_query("/usr/bin/custom_daemon");
+    assert_eq!(bin_query.app_id, "bin:/usr/bin/custom_daemon");
+    assert_eq!(bin_query.binary_name, "custom_daemon");
+    assert_eq!(bin_query.exe_path, "/usr/bin/custom_daemon");
+}

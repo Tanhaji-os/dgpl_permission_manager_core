@@ -114,6 +114,24 @@ impl PermissionLedger {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
     }
 
+    pub fn deny_all_permissions(&mut self, app_id: &str) -> Result<(), std::io::Error> {
+        self.db
+            .deny_all_permissions(app_id)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+
+    pub fn reset_all_permissions(&mut self, app_id: &str) -> Result<usize, std::io::Error> {
+        self.db
+            .reset_all_permissions(app_id)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+
+    pub fn remove_app(&mut self, app_id: &str) -> Result<bool, std::io::Error> {
+        self.db
+            .remove_app(app_id)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+
     pub fn get_permission(&self, app_id: &str, sensor: SensorType) -> PermissionState {
         self.db.get_permission(app_id, sensor)
     }
