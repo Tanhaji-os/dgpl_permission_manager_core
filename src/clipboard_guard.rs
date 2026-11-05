@@ -205,9 +205,9 @@ pub fn get_clipboard_text() -> Option<String> {
     None
 }
 
-/// Atomically wipe active clipboard, primary selection, and KDE Klipper history
+/// Atomically wipe active clipboard and primary selection buffers (PRESERVES Klipper history)
 pub fn wipe_clipboard() -> bool {
-    // 1. Wipe via KDE Klipper D-Bus (clears active buffer and history)
+    // 1. Wipe active clipboard content via KDE Klipper D-Bus (NEVER call clearClipboardHistory!)
     let _ = Command::new("busctl")
         .args([
             "--user",
@@ -216,17 +216,6 @@ pub fn wipe_clipboard() -> bool {
             "/klipper",
             "org.kde.klipper.klipper",
             "clearClipboardContents",
-        ])
-        .status();
-
-    let _ = Command::new("busctl")
-        .args([
-            "--user",
-            "call",
-            "org.kde.klipper",
-            "/klipper",
-            "org.kde.klipper.klipper",
-            "clearClipboardHistory",
         ])
         .status();
 
@@ -389,14 +378,14 @@ impl ClipboardGuard {
                 if cur_hash == expected_hash {
                     wipe_clipboard();
                     let dur_str = format_duration_friendly(timeout);
-                    println!("🔒 Sensitive Data Auto-Wiped: [{}] cleared from clipboard buffer & Klipper history after {}.", category, dur_str);
+                    println!("🔒 Sensitive Data Auto-Wiped: [{}] cleared from active clipboard buffer after {}.", category, dur_str);
                     let _ = Command::new("notify-send")
                         .args([
                             "-a", "DGPL Privacy Guard",
                             "-i", "security-medium-symbolic",
                             "-u", "low",
-                            "🔒 Clipboard Auto-Cleared",
-                            &format!("Sensitive [{}] wiped from clipboard memory after {}.", category, dur_str),
+                            "🔒 Clipboard Buffer Auto-Cleared",
+                            &format!("Sensitive [{}] cleared from active buffer after {}.", category, dur_str),
                         ])
                         .spawn();
                 }
