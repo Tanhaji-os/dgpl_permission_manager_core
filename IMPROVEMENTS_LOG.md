@@ -1,5 +1,25 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-14] — Ephemeral Dismissal Semantics, Desktop Process Protection & Subprocess Prompt Integration (Dimension 22)
+- **Incident Analysis & Problems Solved**:
+  1. **Accidental Denial upon User Prompt Dismissal**:
+     - *Issue*: User closing the modal prompt (or pressing Escape) was persisted as `Denied` in SQLite, permanently locking out apps like Google Chrome and QR code readers.
+     - *Resolution*: Codified Android-parity dismissal semantics. Dismissing a prompt rejects the immediate request while leaving `AskEveryTime` intact in SQLite. Only explicit clicks on "Don't allow" write `Denied`.
+  2. **Multi-Threaded Desktop Browser Freezing Hazard**:
+     - *Issue*: Pausing requesting PIDs with `SIGSTOP` caused WebRTC acquisition timeouts and interface lockups in desktop browsers.
+     - *Resolution*: Exempted multi-threaded desktop GUI applications and browsers (`chrome`, `brave`, `firefox`, `qrca`) from `SIGSTOP` freezing and `SIGTERM` kills.
+  3. **Subprocess Modal Integration & Main-Thread Winit Event Loop**:
+     - *Issue*: Re-entering Slint / Winit event loops on background daemon threads caused thread deadlocks.
+     - *Resolution*: Prompt modal execution isolated into dedicated subprocess CLI (`dgpl-perm prompt`) running Slint on the main thread with dynamic Wayland/X11 socket discovery.
+  4. **Empirical Edge-Case Test Harness (Dimension 22)**:
+     - Dimension 22 tests in `tests/verify_edge_cases.rs` prove:
+       - Subprocess prompt CLI argument parsing and execution contracts.
+       - Ephemeral dismissal preserving `AskEveryTime` in SQLite ledger.
+       - Desktop app exemption logic correctly identifying browser/GUI processes.
+       - All 22 test dimensions passing 100% in 2.19s.
+
+---
+
 ## [2026-11-05] — Clipboard History Protection Invariant (DGPL-LAW-CLIP-001) & Eradication of clearClipboardHistory
 - **Incident Analysis & Problems Solved**:
   1. **Accidental History Purging via `clearClipboardHistory` Anti-Pattern**:
