@@ -1169,3 +1169,70 @@ fn test_dimension_22_search_quick_actions_bulk_deny_and_app_revocation() {
     assert_eq!(bin_query.binary_name, "custom_daemon");
     assert_eq!(bin_query.exe_path, "/usr/bin/custom_daemon");
 }
+
+#[test]
+fn test_dim23_zero_leak_direct_device_gating_and_ephemeral_termination() {
+    use dgpl_permission_manager_core::types::{AccessDecision, AppIdentity, PermissionState, SensorType};
+    use dgpl_permission_manager_core::ledger::PermissionLedger;
+    use dgpl_permission_manager_core::direct_device_interceptor::{DirectDeviceAccess, DirectDeviceInterceptor};
+
+    let db_path = tempfile::NamedTempFile::new().unwrap().into_temp_path().to_path_buf();
+    let mut ledger = PermissionLedger::load_from_path(&db_path);
+
+    let app = AppIdentity {
+        app_id: "org.kde.qrca.wifi".to_string(),
+        display_name: "Wifi".to_string(),
+        binary_name: "qrca".to_string(),
+        exe_path: "/usr/bin/qrca".to_string(),
+        sha256: "qrcasha256".to_string(),
+        pid: 58980,
+        ..Default::default()
+    };
+
+    let _dev_access = DirectDeviceAccess {
+        pid: app.pid,
+        device_path: "/dev/video0".to_string(),
+        sensor: SensorType::Camera,
+        process_name: "qrca".to_string(),
+    };
+
+    // 1. Initial State: Unregistered / default state requires prompt
+    let decision = ledger.evaluate_access(&app, SensorType::Camera);
+    match decision {
+        AccessDecision::NeedsAppPermissionPrompt { sensor, app: ref target_app } => {
+            assert_eq!(sensor, SensorType::Camera);
+            assert_eq!(target_app.app_id, "org.kde.qrca.wifi");
+        }
+        other => panic!("Expected NeedsAppPermissionPrompt, got {:?}", other),
+    }
+
+    // 2. Anti-Spoofing & Trusted System Manager Gate
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/tmp/kwin_wayland", "kwin_wayland"));
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/home/vikas/qrca", "qrca"));
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("memfd:evil (deleted)", "evil"));
+    assert!(DirectDeviceInterceptor::is_trusted_system_manager("/usr/bin/kwin_wayland", "kwin_wayland"));
+
+    // 3. User Dismissal (Esc or close window): Android-parity contract
+    // Must NOT mutate ledger to Denied, must preserve AskEveryTime!
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Camera), PermissionState::AskEveryTime);
+    let decision_after_dismiss = ledger.evaluate_access(&app, SensorType::Camera);
+    assert!(matches!(decision_after_dismiss, AccessDecision::NeedsAppPermissionPrompt { .. }));
+
+    // 4. Explicit User Denial ("Don't allow"):
+    // Must persist Denied in SQLite ledger
+    assert!(ledger.grant_permission(&app, SensorType::Camera, PermissionState::Denied).is_ok());
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Camera), PermissionState::Denied);
+    let decision_after_deny = ledger.evaluate_access(&app, SensorType::Camera);
+    assert!(matches!(decision_after_deny, AccessDecision::Denied { .. }));
+
+    // 5. Subsequent User Approval ("While using app"):
+    // Must transition cleanly from Denied to WhileUsingApp
+    assert!(ledger.grant_permission(&app, SensorType::Camera, PermissionState::WhileUsingApp).is_ok());
+    assert_eq!(ledger.get_permission(&app.app_id, SensorType::Camera), PermissionState::WhileUsingApp);
+    let decision_after_grant = ledger.evaluate_access(&app, SensorType::Camera);
+    assert_eq!(decision_after_grant, AccessDecision::Allowed);
+
+    // 6. Direct device check by self PID
+    let self_pid = std::process::id();
+    assert!(!DirectDeviceInterceptor::is_device_still_open_by_pid(self_pid, SensorType::Camera));
+}

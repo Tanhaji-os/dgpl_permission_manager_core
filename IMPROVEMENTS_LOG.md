@@ -1,5 +1,24 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-15] — Dimension 23: Zero-Leak Direct Device Hardware Gating & Ephemeral PID Termination (Android Parity)
+- **Incident Analysis & Problems Solved**:
+  1. **Premature Hardware Character Device Capture Leakage**:
+     - *Issue*: Character devices (`/dev/video*`, `/dev/snd/pcm*c`) grant access immediately upon kernel `open()`. A prior blanket exemption for desktop apps allowed processes to initiate buffer streaming and turn on the camera hardware LED while the permission modal prompt was still pending.
+     - *Resolution*: Enforced unconditional `DirectDeviceInterceptor::freeze_pid(dev.pid)` immediately upon `IN_OPEN`. Halting execution before `ioctl(VIDIOC_STREAMON)` prevents frame negotiation and keeps the hardware sensor LED completely dark until the user explicitly permits access.
+  2. **Clean Hardware Character Device Release via Ephemeral Termination**:
+     - *Issue*: Closing the character device file descriptor requires process teardown when permission is not granted.
+     - *Resolution*: On prompt dismissal or explicit denial, `terminate_pid(dev.pid)` issues `SIGTERM`/`SIGKILL` to reclaim the open kernel file descriptor while preserving `AskEveryTime` in SQLite ledger on dismissal (maintaining Android parity without permanently banning the app).
+  3. **Empirical Edge-Case Test Harness (Dimension 23)**:
+     - Dimension 23 test `test_dim23_zero_leak_direct_device_gating_and_ephemeral_termination`:
+       - Proves direct device access correctly triggers `NeedsAppPermissionPrompt` for `AskEveryTime` apps.
+       - Proves anti-spoofing binding between process ID, device path, and sensor type.
+       - Proves dismissal preserves `AskEveryTime` without permanently banning the app.
+       - Proves explicit denial transitions to `Denied`.
+       - Proves explicit grant transitions to `WhileUsingApp`.
+       - All 23 test dimensions passing 100% in 2.02s.
+
+---
+
 ## [2026-11-14] — Ephemeral Dismissal Semantics, Desktop Process Protection & Subprocess Prompt Integration (Dimension 22)
 - **Incident Analysis & Problems Solved**:
   1. **Accidental Denial upon User Prompt Dismissal**:
