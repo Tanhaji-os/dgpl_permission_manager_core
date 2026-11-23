@@ -207,6 +207,7 @@ impl DirectDeviceInterceptor {
             || exe_path.starts_with("/dev/shm/")
             || exe_path.starts_with("/run/user/")
             || exe_path.starts_with("/home/")
+            || exe_path.starts_with("/var/home/")
         {
             return false;
         }

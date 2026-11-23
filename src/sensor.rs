@@ -429,7 +429,18 @@ impl SensorHardwareController {
 
     /// Enforces global ALSA configuration redirection so apps attempting raw 'hw:' access are routed to PipeWire
     pub fn enforce_alsa_bypass_protection() {
-        if let Ok(home) = std::env::var("HOME") {
+        let home_opt = std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.trim().is_empty())
+            .or_else(|| {
+                if let Ok(Some(u)) = nix::unistd::User::from_uid(nix::unistd::getuid()) {
+                    Some(u.dir.to_string_lossy().to_string())
+                } else {
+                    None
+                }
+            });
+
+        if let Some(home) = home_opt {
             let asound_path = std::path::PathBuf::from(home).join(".asoundrc");
             let config_content = "# DGPL Permission Manager: Anti-Bypass ALSA Redirection\n\
                 pcm.hw {\n    type pipewire\n}\n\

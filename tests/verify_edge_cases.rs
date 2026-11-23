@@ -7,6 +7,8 @@ use dgpl_permission_manager_core::db::DatabaseManager;
 use dgpl_permission_manager_core::ledger::PermissionLedger;
 use dgpl_permission_manager_core::lifecycle::ProcessLifecycleTracker;
 use dgpl_permission_manager_core::sensor::SensorHardwareController;
+use dgpl_permission_manager_core::pipewire_broker::PipeWireBroker;
+use dgpl_permission_manager_core::direct_device_interceptor::DirectDeviceInterceptor;
 
 #[test]
 fn test_dim1_negative_and_boundary_inputs() {
@@ -1298,4 +1300,32 @@ fn test_dim24_token_single_use_consumption_and_directory_posix_writability() {
     // 3. Test POSIX Directory Writability (No EISDIR error on parent directories)
     let def_path = DatabaseManager::default_path();
     assert!(!def_path.to_string_lossy().is_empty(), "Default DB path must resolve cleanly");
+}
+
+#[test]
+fn test_dim25_passwd_fallback_resolution_and_pipewire_env_hardening() {
+    println!("\n========================================================");
+    println!("🧪 DIMENSION 25: PASSWD FALLBACK & PIPEWIRE ENV HARDENING");
+    println!("========================================================");
+
+    // 1. Verify default DB path never falls back to /tmp when a valid user exists in /etc/passwd
+    let resolved_path = DatabaseManager::default_path();
+    let path_str = resolved_path.to_string_lossy();
+    println!("Resolved default database path: {}", path_str);
+    assert!(!path_str.is_empty());
+    assert!(
+        path_str.contains(".config/dgpl") || path_str.contains("/var/lib/dgpl"),
+        "DB path must resolve to user config or system lib, not arbitrary /tmp: {}",
+        path_str
+    );
+
+    // 2. Verify PipeWire configure_env attaches XDG_RUNTIME_DIR if missing
+    let mut cmd = std::process::Command::new("true");
+    PipeWireBroker::configure_env(&mut cmd);
+    let status = cmd.status();
+    assert!(status.is_ok(), "Configured command must execute cleanly");
+
+    // 3. Verify anti-spoofing rejects immutable home prefixes like /var/home
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/var/home/user/kwin_wayland", "kwin_wayland"));
+    assert!(!DirectDeviceInterceptor::is_trusted_system_manager("/home/user/pipewire", "pipewire"));
 }

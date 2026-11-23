@@ -51,8 +51,25 @@ impl DatabaseManager {
             }
         }
 
-        if let Ok(home) = std::env::var("HOME") {
-            let user_dir = PathBuf::from(home).join(".config/dgpl");
+        let home_opt = std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                unsafe {
+                    let uid = libc::getuid();
+                    let pw = libc::getpwuid(uid);
+                    if !pw.is_null() && !(*pw).pw_dir.is_null() {
+                        let c_str = std::ffi::CStr::from_ptr((*pw).pw_dir);
+                        c_str.to_str().ok().filter(|s| !s.trim().is_empty()).map(PathBuf::from)
+                    } else {
+                        None
+                    }
+                }
+            });
+
+        if let Some(home) = home_opt {
+            let user_dir = home.join(".config/dgpl");
             let _ = fs::create_dir_all(&user_dir);
             return user_dir.join("permissions.db");
         }

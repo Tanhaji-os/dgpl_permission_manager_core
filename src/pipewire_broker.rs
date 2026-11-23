@@ -28,10 +28,24 @@ struct PipeWireClientMeta {
 }
 
 impl PipeWireBroker {
+    /// Configure runtime execution environment for PipeWire subcommands (pw-dump, pw-cli).
+    /// Ensures XDG_RUNTIME_DIR is populated even when invoked from a minimal systemd daemon environment.
+    pub fn configure_env(cmd: &mut Command) {
+        if std::env::var("XDG_RUNTIME_DIR").is_err() {
+            let uid = unsafe { libc::getuid() };
+            let runtime_dir = format!("/run/user/{}", uid);
+            if std::path::Path::new(&runtime_dir).exists() {
+                cmd.env("XDG_RUNTIME_DIR", &runtime_dir);
+            }
+        }
+    }
+
     pub fn scan_active_streams() -> Vec<DetectedStream> {
         let mut streams = Vec::new();
 
-        let output = match Command::new("pw-dump").output() {
+        let mut cmd = Command::new("pw-dump");
+        Self::configure_env(&mut cmd);
+        let output = match cmd.output() {
             Ok(o) if o.status.success() => o.stdout,
             _ => return streams,
         };
@@ -212,7 +226,9 @@ impl PipeWireBroker {
 
     pub fn mute_stream_node(node_id: u32, mute: bool) -> Result<(), String> {
         let mute_json = format!("{{ mute: {} }}", mute);
-        let status = Command::new("pw-cli")
+        let mut cmd = Command::new("pw-cli");
+        Self::configure_env(&mut cmd);
+        let status = cmd
             .args(["s", &node_id.to_string(), "Props", &mute_json])
             .status();
 

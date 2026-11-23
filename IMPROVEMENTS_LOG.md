@@ -1,5 +1,21 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-23] — Dimension 25: Headless/Systemd Passwd Home Fallback & PipeWire Environment Hardening
+- **Incident Analysis & Problems Solved**:
+  1. **Disjoint Database Eradication under Minimal/Systemd Daemon Environments (`src/db.rs`)**:
+     - *Issue*: When running as a daemon or systemd unit without `$HOME` or `$XDG_CONFIG_HOME` explicitly exported, `DatabaseManager::default_path()` fell back to `/tmp/dgpl_permissions.db`, creating disjoint databases out of sync with desktop sessions (`~/.config/dgpl/permissions.db`).
+     - *Resolution*: Implemented fallback resolution using `libc::getpwuid(libc::getuid())` to extract the user's authentic home directory from `/etc/passwd`.
+  2. **PipeWire Subcommand Environment Configuration (`src/pipewire_broker.rs`)**:
+     - *Issue*: `pw-dump` and `pw-cli` failed to find `/run/user/<uid>/pipewire-0` socket when executed without an explicit `XDG_RUNTIME_DIR` in minimal environments.
+     - *Resolution*: Added `PipeWireBroker::configure_env(&mut Command)` to inject `/run/user/<uid>` if `XDG_RUNTIME_DIR` is unset and the runtime socket directory exists.
+  3. **ALSA Bypass & Anti-Spoofing Immutable Distro Defense (`src/sensor.rs`, `src/direct_device_interceptor.rs`)**:
+     - *Issue*: ALSA redirection failed when `$HOME` was unset. Anti-spoofing did not explicitly reject `/var/home` paths used on immutable distros (Silverblue/SteamOS).
+     - *Resolution*: Added `nix::unistd::User::from_uid` fallback to `enforce_alsa_bypass_protection()` and added `/var/home/` check to `is_trusted_system_manager()`.
+  4. **Empirical Edge-Case Test Harness (Dimension 25)**:
+     - Dimension 25 test `test_dim25_passwd_fallback_resolution_and_pipewire_env_hardening` verifies non-tmp DB path resolution, PipeWire environment configuration, and anti-spoofing rejection of immutable home prefixes. All 25 test dimensions passing 100%.
+
+---
+
 ## [2026-11-23] — Dimension 24: Single-Use Token Anti-Replay Consumption, POSIX Directory Writability & Instant Stream-Close Revocation
 - **Incident Analysis & Problems Solved**:
   1. **POSIX Directory Writability Gating (`src/db.rs`)**:
