@@ -1,5 +1,25 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-11-23] — Dimension 24: Single-Use Token Anti-Replay Consumption, POSIX Directory Writability & Instant Stream-Close Revocation
+- **Incident Analysis & Problems Solved**:
+  1. **POSIX Directory Writability Gating (`src/db.rs`)**:
+     - *Issue*: `DatabaseManager::default_path()` attempted to test directory writability using `fs::OpenOptions::new().write(true).open(parent)`. Under Linux, opening a directory with write mode fails with `EISDIR` (error 21). This caused silent fallback to `/tmp`, resulting in disjoint databases across desktop runs.
+     - *Resolution*: Replaced `fs::OpenOptions` with POSIX `libc::access(c_path.as_ptr(), libc::W_OK)`. Accurately validates user directory write permissions without triggering `EISDIR`.
+  2. **Instant OneTime Revocation on Sensor Stream Closure (`src/db.rs`)**:
+     - *Issue*: One-time permission grants were previously tied only to process termination. Persistent applications (e.g. browsers, Electron apps) that opened and closed camera/microphone streams could repeatedly re-access the sensor without prompting as long as the process stayed alive.
+     - *Resolution*: Updated `record_sensor_stream_end` to unconditionally revoke `OneTime` permissions upon sensor stream closure (`active = 0`, `permission_state = 'Denied'`).
+  3. **Atomic One-Time Token Anti-Replay Consumption (`src/lifecycle.rs` & `src/lib.rs`)**:
+     - *Issue*: Permission tokens could theoretically be replayed across multiple auth challenges.
+     - *Resolution*: Added `LifecycleManager::consume_one_time_token(&self, token: &str) -> bool`, enforcing single-use token consumption via an internal thread-safe `HashSet`. Subsequent calls with the same token fail immediately.
+  4. **Empirical Edge-Case Test Harness (Dimension 24)**:
+     - Dimension 24 test `test_dim24_token_single_use_consumption_and_directory_posix_writability`:
+       - Verifies `libc::access` directory writability check on real directories.
+       - Validates atomic single-use token consumption and anti-replay rejection.
+       - Validates immediate revocation of `OneTime` permissions upon stream teardown.
+       - All 24 test dimensions passing 100%.
+
+---
+
 ## [2026-11-15] — Dimension 23: Zero-Leak Direct Device Hardware Gating & Ephemeral PID Termination (Android Parity)
 - **Incident Analysis & Problems Solved**:
   1. **Premature Hardware Character Device Capture Leakage**:

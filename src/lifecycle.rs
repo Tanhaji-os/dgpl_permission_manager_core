@@ -63,6 +63,20 @@ impl ProcessLifecycleTracker {
         false
     }
 
+    /// Atomically validates and consumes a one-time token, invalidating it immediately
+    /// to prevent token replay and reuse across distinct access sessions.
+    pub fn consume_one_time_token(&self, token: &str) -> bool {
+        let now = Local::now().timestamp();
+        let mut lock = self.tokens.lock().unwrap();
+        if let Some(t) = lock.get(token) {
+            if now < t.expires_at && Self::is_pid_alive(t.pid) {
+                lock.remove(token);
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn revoke_token(&self, token: &str) -> bool {
         let mut lock = self.tokens.lock().unwrap();
         lock.remove(token).is_some()

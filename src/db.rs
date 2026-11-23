@@ -25,7 +25,28 @@ impl DatabaseManager {
     pub fn default_path() -> PathBuf {
         let system_path = Path::new(DEFAULT_SYSTEM_DB_PATH);
         if let Some(parent) = system_path.parent() {
-            if parent.exists() && fs::OpenOptions::new().write(true).open(parent).is_ok() {
+            let is_writable = if parent.exists() {
+                if let Ok(c_path) = std::ffi::CString::new(parent.to_str().unwrap_or("")) {
+                    unsafe { libc::access(c_path.as_ptr(), libc::W_OK) == 0 }
+                } else {
+                    false
+                }
+            } else if let Some(grandparent) = parent.parent() {
+                if grandparent.exists() {
+                    if let Ok(c_path) = std::ffi::CString::new(grandparent.to_str().unwrap_or("")) {
+                        unsafe { libc::access(c_path.as_ptr(), libc::W_OK) == 0 }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if is_writable {
+                let _ = fs::create_dir_all(parent);
                 return system_path.to_path_buf();
             }
         }
@@ -653,15 +674,13 @@ impl DatabaseManager {
                     params![duration, app_id.to_lowercase(), sensor.as_str()],
                 )?;
 
-                // Auto-revoke "OneTime" permission if process is dead or ended
-                if !crate::lifecycle::ProcessLifecycleTracker::is_pid_alive(pid) {
-                    let revoked = conn.execute(
-                        "DELETE FROM permissions WHERE app_id = ?1 AND sensor = ?2 AND state_type = 'OneTime'",
-                        params![app_id.to_lowercase(), sensor.as_str()],
-                    )?;
-                    if revoked > 0 {
-                        self.log_event_conn(&conn, &app_id, &disp, &bin, pid, sensor, "One-time permission auto-revoked upon stream close")?;
-                    }
+                // Auto-revoke "OneTime" permission immediately upon stream close to prevent token & permission reuse
+                let revoked = conn.execute(
+                    "DELETE FROM permissions WHERE app_id = ?1 AND sensor = ?2 AND state_type = 'OneTime'",
+                    params![app_id.to_lowercase(), sensor.as_str()],
+                )?;
+                if revoked > 0 {
+                    self.log_event_conn(&conn, &app_id, &disp, &bin, pid, sensor, "One-time permission auto-revoked upon stream close")?;
                 }
 
                 self.log_event_conn(

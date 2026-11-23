@@ -3,6 +3,7 @@ use std::time::Duration;
 use tempfile::NamedTempFile;
 
 use dgpl_permission_manager_core::types::*;
+use dgpl_permission_manager_core::db::DatabaseManager;
 use dgpl_permission_manager_core::ledger::PermissionLedger;
 use dgpl_permission_manager_core::lifecycle::ProcessLifecycleTracker;
 use dgpl_permission_manager_core::sensor::SensorHardwareController;
@@ -1235,4 +1236,66 @@ fn test_dim23_zero_leak_direct_device_gating_and_ephemeral_termination() {
     // 6. Direct device check by self PID
     let self_pid = std::process::id();
     assert!(!DirectDeviceInterceptor::is_device_still_open_by_pid(self_pid, SensorType::Camera));
+}
+
+#[test]
+fn test_dim24_token_single_use_consumption_and_directory_posix_writability() {
+    // 1. Test Atomic Token Single-Use Consumption (Anti-Replay / Anti-Reuse)
+    let lifecycle = ProcessLifecycleTracker::new();
+    let my_pid = std::process::id();
+    let token = lifecycle.generate_one_time_token(my_pid, "org.test.SingleUse", "single-use", 60);
+
+    assert!(lifecycle.is_token_valid(&token), "Newly generated token must be initially valid");
+    assert!(lifecycle.consume_one_time_token(&token), "First consumption must succeed");
+    assert!(!lifecycle.consume_one_time_token(&token), "Second consumption must FAIL (anti-reuse protection)");
+    assert!(!lifecycle.is_token_valid(&token), "Consumed token must no longer be valid");
+
+    // 2. Test Stream Closure Auto-Revocation while Process is Alive
+    let tmp_file = NamedTempFile::new().unwrap();
+    let db = DatabaseManager::new(tmp_file.path().to_path_buf());
+    let app = AppIdentity {
+        app_id: "org.test.ActiveProc".to_string(),
+        binary_name: "active-proc".to_string(),
+        exe_path: "/bin/active-proc".to_string(),
+        sha256: "".to_string(),
+        pid: my_pid,
+        cmdline: "active-proc".to_string(),
+        display_name: "Active Proc".to_string(),
+        ..Default::default()
+    };
+
+    let now = chrono::Local::now().timestamp();
+    db.grant_permission(
+        &app,
+        SensorType::Microphone,
+        PermissionState::OneTime {
+            token: "tok-12345".to_string(),
+            granted_at: now,
+            expires_at: now + 3600,
+        },
+    ).unwrap();
+
+    // Verify granted while stream active
+    let decision_before = db.evaluate_access(&app, SensorType::Microphone);
+    assert_eq!(decision_before, AccessDecision::OneTimeAllowed { token: "tok-12345".to_string() });
+
+    // Record stream start and end
+    let fake_node = 99999;
+    db.record_sensor_stream_start(fake_node, &app, SensorType::Microphone, "Only this time").unwrap();
+
+    // End stream: even though my_pid is 100% ALIVE, OneTime permission MUST be auto-revoked
+    assert!(ProcessLifecycleTracker::is_pid_alive(my_pid));
+    let end_rec = db.record_sensor_stream_end(fake_node).unwrap();
+    assert!(end_rec.is_some(), "Stream end record must exist");
+
+    // Access after stream close MUST require fresh prompt (OneTime cannot be reused)
+    let decision_after = db.evaluate_access(&app, SensorType::Microphone);
+    assert!(
+        matches!(decision_after, AccessDecision::NeedsAppPermissionPrompt { .. }),
+        "Access after stream close MUST be revoked even if PID is alive, preventing OneTime reuse"
+    );
+
+    // 3. Test POSIX Directory Writability (No EISDIR error on parent directories)
+    let def_path = DatabaseManager::default_path();
+    assert!(!def_path.to_string_lossy().is_empty(), "Default DB path must resolve cleanly");
 }

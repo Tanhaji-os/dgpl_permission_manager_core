@@ -322,6 +322,14 @@ impl PermissionEngine {
         ledger.deny_all_permissions(app_id).map_err(|e| e.to_string())
     }
 
+    pub fn is_token_valid(&self, token: &str) -> bool {
+        self.lifecycle.is_token_valid(token)
+    }
+
+    pub fn consume_one_time_token(&self, token: &str) -> bool {
+        self.lifecycle.consume_one_time_token(token)
+    }
+
     pub fn reset_all_permissions(&self, app_id: &str) -> Result<usize, String> {
         let mut ledger = self.ledger.lock().unwrap();
         ledger.reset_all_permissions(app_id).map_err(|e| e.to_string())
