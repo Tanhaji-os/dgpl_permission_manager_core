@@ -39,7 +39,7 @@ DGPL Permission Manager delivers Android 14+ runtime permission semantics to des
 │                 TIER 1 CORE HUB (dgpl-permission-manager-core)              │
 │  ┌───────────────────────────────────────────────────────────────────────┐  │
 │  │                     Level 1: Hardware Killswitches                    │  │
-│  │   Camera (V4L2 ACL) · Mic (WirePlumber & ALSA) · Location · Screen    │  │
+│  │  Camera(V4L2) · Mic(PipeWire/ALSA) · Location · Screen · Clip · Vault  │  │
 │  └───────────────────────────────────┬───────────────────────────────────┘  │
 │                                      │                                       │
 │  ┌───────────────────────────────────▼───────────────────────────────────┐  │
@@ -116,6 +116,20 @@ Polling all system `/proc/*/fd` entries periodically consumed unnecessary CPU cy
    - Maps stream `node.id` back to its owning `client.id`, guaranteeing reliable PID resolution for WebRTC browsers and CLI tools.
 2. **Hardware Mute Interlock**: When a user grants microphone access, the daemon checks if the hardware audio source is muted (`SensorHardwareController::is_microphone_muted()`). If muted, it issues `SensorHardwareController::set_microphone_state(true)` (`wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0`), preventing silent recording failures.
 
+### 3.4 Clipboard Privacy Shield & Klipper History Isolation (`DGPL-LAW-CLIP-001` / `DGPL-LAW-CLIP-002`)
+1. **Event-Driven D-Bus Monitoring (`0.0%` Idle CPU)**:
+   - Hooks `org.kde.klipper.klipper.clipboardHistoryUpdated` via `busctl --user monitor` (blocking on kernel pipe `epoll_wait` instead of polling).
+2. **Sensitive Data Auto-Wipe & Ephemeral-Only Isolation**:
+   - Scans copied text (bounded length) for credentials (SSH private keys, AWS/GitHub/Stripe/Slack tokens, JWTs) and arms an auto-wipe timer (default `1800s` / `30m`, persisted in SQLite `meta` key `clipboard_auto_wipe_secs`). Copying normal text disarms any pending timer.
+   - `wipe_clipboard()` clears **only active ephemeral selection buffers** (`org.kde.klipper.klipper.clearClipboardContents`, `wl-copy --clear`, `wl-copy --primary --clear`, `xclip -i /dev/null`) and MUST NEVER invoke `clearClipboardHistory`.
+   - **Hygiene Note**: Keep user-facing CLI strings (`cli.rs`) and comments (`sensor.rs`) aligned with active-buffer-only wiping so users do not misattribute external Klipper history clears to `dgpl-perm`.
+3. **Lossless Klipper `data/<uuid>/` Orphan Recovery Protocol**:
+   - When Klipper clears `history3.sqlite` (`main`/`aux`), payload directories inside `~/.local/share/klipper/data/<uuid>/` remain intact with original `mtime`s.
+   - Recovery MUST: (a) stop `plasma-plasmashell.service` and back up `history3.sqlite*` + `~/.config/klipperrc`, (b) raise `MaxClipItems` in `klipperrc` above `existing + restored` (preventing Plasma startup pruning), (c) classify PNG, plain/HTML, and `NO_MAIN_FILE` `text/uri-list` bundles into `main`/`aux`, (d) verify `PRAGMA integrity_check=ok`, and (e) restart `plasma-plasmashell.service`.
+
+### 3.5 Scoped Storage & Dotfile Vault Defense (`storage_guard.rs`)
+- Monitors sensitive user vaults (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.bashrc`, `~/.zshrc`) via kernel `inotify` tripwires with zero idle polling, correlating accessor PIDs via `/proc/*/fd` and enforcing developer-tool exemptions and Level 2 permission policies.
+
 ---
 
 ## 4. OP Workstation Control Center Liquid-Glass UI Specification
@@ -152,12 +166,13 @@ The manager GUI (`dgpl-perm manage`) is engineered in native Slint Rust conformi
 | **Synchronous Modal Daemon Freeze** | Spawning Slint modal dialogs synchronously on the primary daemon thread stalled PipeWire and inotify loops. | Decoupled modal prompts into a dedicated background worker thread with atomic stream pre-muting and `SIGSTOP` (`DGPL-LAW-UI-DECOUPLE-001`). |
 | **PipeWire Client vs Node Dissociation** | Audio capture nodes (`Stream/Input/Audio`) do not carry PID directly, referencing only `client.id`. | Maintained a 2-tier client registry indexing `PipeWire:Interface:Client` objects and resolving authentic peer PID via `client.id`. |
 | **Battery Power Auto-Mute Silence** | Workstation power manager battery auto-mute left the master source muted even after stream approval. | Added hardware audio unmute interlock in daemon: granting mic permission automatically calls `SensorHardwareController::set_microphone_state(true)`. |
+| **Klipper History Purge & Attribution Drift** | `clearClipboardHistory` wipes `history3.sqlite` (`main`/`aux`) leaving `data/<uuid>/` payloads orphaned; stale `cli.rs`/`sensor.rs` text claiming `"Klipper history wiped"` caused false blame on `dgpl-perm`. Live edits while `plasmashell` runs or `MaxClipItems=200` silently lose restored entries. | Enforced active-buffer-only wiping (`clearClipboardContents`), codified `DGPL-LAW-CLIP-002` (`plasmashell` quiesce + `klipperrc` `MaxClipItems` raise + `data/<uuid>/` re-indexing, `242` items restored losslessly), and flagged stale `cli.rs`/`sensor.rs` strings for cleanup. |
 
 ---
 
 ## 6. Empirical Test Verification
 
-The core crate includes an exhaustive 12-dimension edge case test suite (`tests/verify_edge_cases.rs`):
+The core crate includes an exhaustive 25-dimension edge case test suite (`tests/verify_edge_cases.rs`, Dimensions 1–19 baseline + Dimensions 20–25 covering Clipboard Privacy Shield, Scoped Storage Guard, Ephemeral Hardware Freezing, Single-Use Token Anti-Replay, and Headless Systemd Passwd Fallback):
 1. **Dimension 1**: Negative & boundary inputs (invalid sensor names, empty App IDs, malformed tokens).
 2. **Dimension 2**: Idempotency invariants ($f(f(x)) \equiv f(x)$).
 3. **Dimension 3**: One-time token lifecycle & expiration bounds.

@@ -1,5 +1,19 @@
 # Improvements & Evolution Log — DGPL Permission Manager
 
+## [2026-12-11] — Forensic Klipper `data/<uuid>/` Lossless Recovery, Audit Attribution & Documentation Sync
+- **Incident Analysis & Root-Cause Attribution**:
+  1. **Dec 9 Clipboard History Wipe Triage (`14:59:29 – 15:05:11 IST`)**:
+     - *Symptom*: KDE Klipper history prior to `2026-12-09 15:05:11 IST` disappeared (leaving `47` active items), suspected to be caused by `dgpl-perm` `clipboard_guard` auto-wipe.
+     - *Forensic Correlation*: Cross-referencing `~/.config/dgpl/permissions.db` (`audit_log` id `373`: `clipboard` disabled at `15:08:38 IST`), `history3.sqlite` `MIN(added_time)` (`15:05:11 IST`), `~/.local/share/klipper/data/` `mtime`s (last pre-wipe entry at `14:59:29 IST`), and `strings ~/.local/bin/dgpl-perm` confirmed the live binary invokes only `clearClipboardContents` (never `clearClipboardHistory`). The SQLite history purge occurred externally prior to the `15:08:38` sensor toggle.
+  2. **Stale CLI & Comment Attribution Drift (`src/sensor.rs`, `dgpl_permission_manager_runtime/src/cli.rs`)**:
+     - *Issue*: Residual strings in `cli.rs:366` (`"Clipboard buffer, Wayland selections, and Klipper history wiped."`), `cli.rs:414` (`"Buffer Erasure : KDE Klipper History..."`), and `src/sensor.rs:529` (`"// Master killswitch: immediately wipe clipboard and clear history"`) still reference Klipper history wiping even after `clearClipboardHistory` was removed from `wipe_clipboard()`, creating false attribution during incident triage.
+     - *Action*: Logged as cleanup target in architecture docs; never claim history erasure where only active selection buffers (`clearClipboardContents` / `wl-copy --clear` / `xclip`) are wiped.
+  3. **Lossless Klipper `data/<uuid>/` Orphan Recovery (`DGPL-LAW-CLIP-002`)**:
+     - *Discovery*: Clearing Klipper history deletes `main` and `aux` rows in `~/.local/share/klipper/history3.sqlite` while leaving raw payload bundles intact inside `~/.local/share/klipper/data/<uuid>/` (including PNG screenshots, UTF-8 text, HTML fragments, and `NO_MAIN_FILE` `text/uri-list` bundles).
+     - *Recovery Protocol*: Quiesced `plasma-plasmashell.service`, backed up `history3.sqlite*` and `~/.config/klipperrc`, raised `MaxClipItems=250` (preventing startup pruning when `47 + 195 = 242 > 200`), re-indexed all `195` orphaned items (`0` skipped, `242` total, `PRAGMA integrity_check=ok`), restarted `plasmashell`, and verified live restoration via `qdbus6 org.kde.klipper`.
+
+---
+
 ## [2026-11-23] — Dimension 25: Headless/Systemd Passwd Home Fallback & PipeWire Environment Hardening
 - **Incident Analysis & Problems Solved**:
   1. **Disjoint Database Eradication under Minimal/Systemd Daemon Environments (`src/db.rs`)**:

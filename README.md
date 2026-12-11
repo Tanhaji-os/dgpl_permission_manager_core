@@ -41,6 +41,8 @@ The system enforces privacy and hardware access governance across two distinct e
 - **Microphone (`SensorType::Microphone`)**: PipeWire / WirePlumber default audio source hardware-level mute (`wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1/0`) and ALSA character device ACL lockdown (`/dev/snd/pcm*c`).
 - **Location (`SensorType::Location`)**: GeoClue D-Bus policy engine (`/etc/geoclue/geoclue.conf` & GeoClue2 Agent interface).
 - **ScreenCast (`SensorType::ScreenCast`)**: XDG Desktop Portal ScreenCast session gating.
+- **Clipboard (`SensorType::Clipboard`)**: Event-driven KDE Klipper D-Bus (`clipboardHistoryUpdated`) sensitive credential scanner with 30-minute auto-wipe strictly scoped to active ephemeral buffers (`clearClipboardContents`, `wl-copy --clear`, `xclip`), preserving Klipper history intact (`DGPL-LAW-CLIP-001` / `DGPL-LAW-CLIP-002`).
+- **Storage (`SensorType::Storage`)**: Kernel `inotify` dotfile vault tripwires (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.bashrc`, `~/.zshrc`).
 
 ### 2. Level 2: App-Level Runtime Permissions
 - **Granular Decisions**:
@@ -78,6 +80,7 @@ Comprehensive 14-dimension test harness in `tests/verify_edge_cases.rs`:
 - Dynamic hardware sensor probing, dual-layer USB discovery & POSIX username resolution
 - Multi-sensor coexistence & zero-cascade wipeout across Camera, Mic, Location, and ScreenCast
 - Universal 'Ask Every Time' default for all new/unregistered applications
+- Clipboard Privacy Shield (`clipboard_guard`), Scoped Storage Defense (`storage_guard`), and Klipper `data/<uuid>/` lossless recovery protocol (see [ARCHITECTURE_AND_DESIGN.md](docs/ARCHITECTURE_AND_DESIGN.md) & [IMPROVEMENTS_LOG.md](IMPROVEMENTS_LOG.md))
 
 ---
 
